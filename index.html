@@ -7,7 +7,119 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <canvas id="game" aria-label="Kee-Catch game. Press 1 to swat with the left paw and 0 to swat with the right paw."></canvas>
+  <canvas id="game" tabindex="-1" aria-label="Kee-Catch game. Press 1 to swat with the left paw and 0 to swat with the right paw."></canvas>
+
+  <!-- Loading screen -->
+  <div id="loading" class="screen loading" role="status" aria-live="polite">
+    <div class="load-inner">
+      <div class="load-title">Kee-Catch</div>
+      <div class="load-track">
+        <div id="load-fill" class="load-fill"></div>
+        <div id="load-ball" class="load-ball" aria-hidden="true"><span></span></div>
+      </div>
+      <div class="load-meta"><span id="load-tip">Waking up the kitties…</span><span id="load-pct">0%</span></div>
+    </div>
+    <div class="load-prints" aria-hidden="true">
+      <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+    </div>
+  </div>
+
+  <!-- Landing page: choose your cat and difficulty -->
+  <div id="landing" class="screen landing hidden">
+    <div class="floaties" aria-hidden="true">
+      <span class="fl fl-yarn a"></span><span class="fl fl-yarn b"></span><span class="fl fl-yarn c"></span>
+      <span class="fl fl-print d"></span><span class="fl fl-print e"></span><span class="fl fl-print f"></span>
+    </div>
+    <main class="landing-card">
+      <h1 class="logo" aria-label="Kee-Catch">
+        <span>K</span><span>e</span><span>e</span><span class="dash">-</span><span>C</span><span>a</span><span>t</span><span>c</span><span>h</span>
+      </h1>
+      <p class="tagline">Swat, pounce &amp; play! Catch everything that scurries past your paws.</p>
+
+      <section class="pick">
+        <h2><span class="step">1</span> Pick your kitty</h2>
+        <div id="cat-grid" class="cat-grid"></div>
+      </section>
+
+      <section class="pick">
+        <h2><span class="step">2</span> Pick your challenge</h2>
+        <div class="diff-row">
+          <button type="button" class="diff-btn easy" data-diff="easy"><span class="face">😺</span>Easy</button>
+          <button type="button" class="diff-btn medium" data-diff="medium"><span class="face">😼</span>Medium</button>
+          <button type="button" class="diff-btn hard" data-diff="hard"><span class="face">🙀</span>Hard</button>
+        </div>
+        <p id="diff-desc" class="diff-desc"></p>
+      </section>
+
+      <button type="button" id="btn-play" class="play-btn">Let's play, <span id="play-cat">Ruby</span>! 🐾</button>
+      <p id="landing-best" class="landing-best"></p>
+      <p class="hint"><kbd>1</kbd> left paw &nbsp;·&nbsp; <kbd>0</kbd> right paw &nbsp;·&nbsp; <kbd>Esc</kbd> menu &nbsp;·&nbsp; on a phone, tap left or right</p>
+    </main>
+  </div>
+
+  <!-- Settings gear, always in the top right -->
+  <button id="gear" class="gear hidden" type="button" aria-label="Settings menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+  </button>
+
+  <!-- Settings menu -->
+  <div id="menu" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+    <div class="modal-card menu-card">
+      <div class="menu-head">
+        <h2 id="menu-title">Settings</h2>
+        <button type="button" id="menu-close" class="icon-btn" aria-label="Close menu">✕</button>
+      </div>
+
+      <button type="button" id="btn-pause" class="menu-btn big">⏸&nbsp; Paws game</button>
+
+      <div class="toggle-row">
+        <span>🎵 Background music</span>
+        <button type="button" id="btn-music" class="switch" role="switch" aria-checked="true" aria-label="Background music"><span></span></button>
+      </div>
+      <div class="toggle-row">
+        <span>🔔 Sound effects</span>
+        <button type="button" id="btn-sfx" class="switch" role="switch" aria-checked="true" aria-label="Sound effects"><span></span></button>
+      </div>
+
+      <h3>Your cat</h3>
+      <div id="menu-cats" class="cat-chips"></div>
+
+      <h3>Difficulty</h3>
+      <div class="diff-row small">
+        <button type="button" class="diff-btn easy" data-diff="easy"><span class="face">😺</span>Easy</button>
+        <button type="button" class="diff-btn medium" data-diff="medium"><span class="face">😼</span>Medium</button>
+        <button type="button" class="diff-btn hard" data-diff="hard"><span class="face">🙀</span>Hard</button>
+      </div>
+      <p id="menu-diff-note" class="menu-note"></p>
+
+      <button type="button" id="btn-home" class="menu-btn">🏠&nbsp; Back to start menu</button>
+    </div>
+  </div>
+
+  <!-- Paused -->
+  <div id="paused" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="paused-title">
+    <div class="modal-card small-card">
+      <div class="big-paw" aria-hidden="true">🐾</div>
+      <h2 id="paused-title">Game paws'd</h2>
+      <p>Take a catnap. Your game will wait.</p>
+      <button type="button" id="btn-resume" class="play-btn">▶&nbsp; Resume</button>
+      <p class="hint">or press <kbd>P</kbd></p>
+    </div>
+  </div>
+
+  <!-- Game over -->
+  <div id="gameover" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="over-title">
+    <div class="modal-card small-card pop">
+      <h2 id="over-title">Game over</h2>
+      <div class="over-score"><span id="over-score">0</span><small>points</small></div>
+      <p id="over-best" class="over-best"></p>
+      <p id="over-streak" class="over-streak"></p>
+      <button type="button" id="btn-again" class="play-btn">Play again</button>
+      <button type="button" id="btn-change" class="menu-btn">Change cat or difficulty</button>
+      <p class="hint">or press <kbd>1</kbd> / <kbd>0</kbd> to play again</p>
+    </div>
+  </div>
+
   <script src="game.js"></script>
 </body>
 </html>

@@ -4,7 +4,8 @@
 
 (() => {
   const canvas = document.getElementById('game');
-  const ctx = canvas.getContext('2d');
+  const mainCtx = canvas.getContext('2d');
+  let ctx = mainCtx; // swapped briefly to draw paw pictures on the menu cards
 
   // ---------- Look ----------
   const OUTLINE = '#6b3a17';
@@ -54,16 +55,49 @@
     butterfly: { pts: 15, r: 24, speed: [90, 140],  colors: ['#4fb3e8', '#f27ab0', '#f5b83d', '#8ad04f'] },
     fly:       { pts: 25, r: 15, speed: [250, 340] },
     bee:       { pts: 0,  r: 24, speed: [130, 190], bad: true },
+    // Medium-mode pickups: swat them to grab them.
+    knuckles:  { pts: 0,  r: 28, speed: [120, 160], pickup: true },
+    snack:     { pts: 0,  r: 26, speed: [110, 150], pickup: true },
   };
+
+  // Difficulty levels.
+  //   bees: bees show up   escapeHurts: losing a life when something gets away
+  //   pickups: brass knuckles + snacks   timer: seconds in a round (easy has no way to lose lives)
+  const IMMUNE_T = 5;
+  const DIFFS = {
+    easy: {
+      name: 'Easy', color: '#8fe08a', bees: false, escapeHurts: false, pickups: false, timer: 120, speedCap: 1.5,
+      lines: ['No bees, and nothing costs you a life.', 'Catch all you can in 2 minutes.'],
+    },
+    medium: {
+      name: 'Medium', color: '#ffd166', bees: true, escapeHurts: false, pickups: true, timer: 0, speedCap: 1.9,
+      lines: ['Things that get away are free, but bees sting!', 'Grab brass knuckles to stop stings for 5s, and snacks for a life.'],
+    },
+    hard: {
+      name: 'Hard', color: '#ff8a7a', bees: true, escapeHurts: true, pickups: false, timer: 0, speedCap: 1.9,
+      lines: ['Bees sting, and anything that gets away costs a life.', 'No immunity and no extra lives.'],
+    },
+  };
+  const DIFF_ORDER = ['easy', 'medium', 'hard'];
+  let diff = DIFFS[localStorage.getItem('keecatch-diff')] ? localStorage.getItem('keecatch-diff') : 'medium';
+
+  // Best scores are kept per difficulty. (Scores from before difficulties existed were Hard rules.)
+  function loadBest(d) {
+    const saved = localStorage.getItem('keecatch-best-' + d);
+    if (saved !== null) return Number(saved) || 0;
+    return d === 'hard' ? Number(localStorage.getItem('keecatch-best') || 0) : 0;
+  }
 
   // ---------- State ----------
   let W = 0, H = 0, S = 1, DPR = 1;
   let laneTop = 0, laneBot = 0;
-  let state = 'title';           // title | select | play | over
+  let state = 'loading';         // loading | landing | play | over
   let paused = false;
+  let menuOpen = false;
   let score = 0, lives = MAX_LIVES, combo = 0, bestCombo = 0;
-  let best = Number(localStorage.getItem('keecatch-best') || 0);
+  let best = loadBest(diff);
   let newBest = false;
+  let timeLeft = 0, immuneT = 0;
   let gameTime = 0, clock = 0, spawnT = 0, overT = 0, shake = 0;
   let objs = [], particles = [], floaters = [];
 
@@ -113,16 +147,29 @@
     ctx.restore();
   }
 
-  // ---------- Sound (tiny synth, no files needed) ----------
-  let actx = null, muted = false;
+  // ---------- Sound: effects + background music (made on the fly, no audio files) ----------
+  let actx = null, sfxBus = null, musicBus = null;
+  let sfxOn = localStorage.getItem('keecatch-sfx') !== 'off';
+  let musicOn = localStorage.getItem('keecatch-music') !== 'off';
+
+  // Browsers only allow sound after the player clicks or presses a key, so this runs on every input.
   function wakeAudio() {
     if (!actx) {
-      try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; }
+      try {
+        actx = new (window.AudioContext || window.webkitAudioContext)();
+        sfxBus = actx.createGain();
+        sfxBus.connect(actx.destination);
+        musicBus = actx.createGain();
+        musicBus.gain.value = musicOn ? 1 : 0;
+        musicBus.connect(actx.destination);
+      } catch (e) { actx = null; }
     }
     if (actx && actx.state === 'suspended') actx.resume();
+    if (actx && musicOn) music.start();
   }
+
   function tone(f1, f2, dur, type = 'sine', vol = 0.12, delay = 0) {
-    if (!actx || muted) return;
+    if (!actx || !sfxOn) return;
     const t0 = actx.currentTime + delay;
     const o = actx.createOscillator();
     const g = actx.createGain();
@@ -131,16 +178,91 @@
     o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
     g.gain.setValueAtTime(vol, t0);
     g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-    o.connect(g).connect(actx.destination);
+    o.connect(g).connect(sfxBus);
     o.start(t0);
     o.stop(t0 + dur + 0.02);
   }
+
+  function setSfx(on) {
+    sfxOn = on;
+    localStorage.setItem('keecatch-sfx', on ? 'on' : 'off');
+  }
+
+  function setMusic(on) {
+    musicOn = on;
+    localStorage.setItem('keecatch-music', on ? 'on' : 'off');
+    if (!actx) { if (on) wakeAudio(); return; }
+    musicBus.gain.setTargetAtTime(on ? 1 : 0, actx.currentTime, 0.08);
+    if (on) music.start(); else setTimeout(() => { if (!musicOn) music.stop(); }, 400);
+  }
+
+  // A bouncy little loop: melody over C - A minor - F - G, with bass and soft chord plucks.
+  const music = (() => {
+    const BPM = 112;
+    const STEP = 60 / BPM / 2; // eighth notes
+    const _ = 0;
+    const MELODY = [
+      76, _, 79, _, 81, 79, 76, _,   74, _, 76, _, 72, _, _, _,
+      72, _, 74, 76, 77, _, 76, _,   74, 76, 74, _, 71, _, _, _,
+      79, _, 81, _, 84, 81, 79, _,   76, _, 79, _, 81, _, _, _,
+      77, _, 76, _, 72, _, 69, _,    71, _, 74, _, 72, _, _, _,
+    ];
+    const BASS = [48, 45, 41, 43];
+    const CHORDS = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]];
+    const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+    let timer = null, step = 0, next = 0;
+
+    function note(m, t, dur, type, vol) {
+      const o = actx.createOscillator();
+      const g = actx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(mtof(m), t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(musicBus);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+    }
+
+    function tick() {
+      if (!actx) return;
+      if (next < actx.currentTime) next = actx.currentTime + 0.05; // catch up after the tab was hidden
+      while (next < actx.currentTime + 0.25) {
+        const bar = Math.floor(step / 8) % 4;
+        const beat = step % 8;
+        const m = MELODY[step % MELODY.length];
+        if (m) {
+          note(m, next, 0.3, 'triangle', 0.05);
+          note(m + 12, next, 0.12, 'sine', 0.012);
+        }
+        if (beat === 0 || beat === 3 || beat === 4) note(BASS[bar], next, 0.32, 'sine', 0.08);
+        if (beat === 6) note(BASS[bar] + 12, next, 0.18, 'sine', 0.05);
+        if (beat === 2 || beat === 6) for (const c of CHORDS[bar]) note(c, next, 0.16, 'triangle', 0.016);
+        next += STEP;
+        step++;
+      }
+    }
+
+    return {
+      start() {
+        if (timer || !actx) return;
+        next = actx.currentTime + 0.1;
+        timer = setInterval(tick, 60);
+        tick();
+      },
+      stop() { clearInterval(timer); timer = null; },
+    };
+  })();
+
   const sfx = {
     swat: () => tone(480, 170, 0.08, 'triangle', 0.07),
     catch: (n) => { const f = 520 * Math.pow(1.06, Math.min(n, 14)); tone(f, f * 1.5, 0.12, 'square', 0.06); },
     sting: () => { tone(260, 120, 0.35, 'sawtooth', 0.1); tone(180, 90, 0.35, 'square', 0.05, 0.05); },
     escape: () => tone(330, 150, 0.25, 'sine', 0.1),
     start: () => { tone(523, 523, 0.1, 'square', 0.05); tone(784, 784, 0.16, 'square', 0.05, 0.1); },
+    power: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, f * 1.01, 0.12, 'square', 0.06, i * 0.07)); },
+    yum: () => { tone(392, 523, 0.12, 'triangle', 0.1); tone(523, 784, 0.18, 'triangle', 0.1, 0.12); },
     over: () => { tone(440, 220, 0.3, 'triangle', 0.1); tone(330, 165, 0.4, 'triangle', 0.1, 0.3); tone(220, 110, 0.6, 'triangle', 0.1, 0.7); },
   };
 
@@ -387,6 +509,9 @@
     bestCombo = 0;
     newBest = false;
     gameTime = 0;
+    timeLeft = DIFFS[diff].timer;
+    immuneT = 0;
+    best = loadBest(diff);
     spawnT = 0.6;
     objs = [];
     particles = [];
@@ -397,28 +522,36 @@
   function endGame() {
     state = 'over';
     overT = 0;
+    immuneT = 0;
     if (score > best) {
       best = score;
       newBest = true;
-      localStorage.setItem('keecatch-best', String(best));
+      localStorage.setItem('keecatch-best-' + diff, String(best));
     }
     sfx.over();
+    showGameOver();
   }
 
   // Gets harder over time: more things, faster, and more bees.
-  function spawnInterval() { return Math.max(0.5, 1.45 - gameTime * 0.012); }
-  function speedMul() { return Math.min(1.9, 1 + gameTime / 80); }
+  function spawnInterval() { return Math.max(diff === 'easy' ? 0.65 : 0.5, 1.45 - gameTime * 0.012); }
+  function speedMul() { return Math.min(DIFFS[diff].speedCap, 1 + gameTime / 80); }
+
+  const onScreen = (type) => objs.some((o) => o.type === type);
 
   function pickType() {
     const t = gameTime;
+    const d = DIFFS[diff];
     const weights = {
       mouse: 4,
       yarn: t < 30 ? 4 : 2.5,
       butterfly: t < 8 ? 0.6 : 2,
       fly: t < 20 ? 0 : 1.4,
-      bee: t < 10 ? 0 : Math.min(3, 1 + t / 30),
+      bee: !d.bees || t < 10 ? 0 : Math.min(3, 1 + t / 30),
+      // rare helpers in Medium: brass knuckles (only when not already immune), snacks (only when a life is missing)
+      knuckles: d.pickups && t > 12 && immuneT <= 0 && !onScreen('knuckles') ? 0.35 : 0,
+      snack: d.pickups && t > 15 && lives < MAX_LIVES && !onScreen('snack') ? 0.2 : 0,
     };
-    if (state !== 'play') weights.bee = 0.8; // show a bee on the title screen too
+    if (state !== 'play') { weights.bee = 0.8; weights.knuckles = 0; weights.snack = 0; } // landing-page parade
     let total = 0;
     for (const k in weights) total += weights[k];
     let roll = Math.random() * total;
@@ -463,6 +596,33 @@
   }
 
   function caught(o) {
+    if (o.type === 'knuckles') {
+      immuneT = IMMUNE_T;
+      burst(o.x, o.y, ['#f5d77a', '#d4a637', '#ffffff'], 22, 320);
+      floater('Brass knuckles!', o.x, o.y - 30 * S, '#ffd166', 34);
+      floater('Bees can\'t hurt you', o.x, o.y + 6 * S, '#fff1c2', 20);
+      sfx.power();
+      return;
+    }
+    if (o.type === 'snack') {
+      lives = Math.min(MAX_LIVES, lives + 1);
+      burst(o.x, o.y, ['#e8a24f', '#ffd9a0', '#ff9db0'], 18, 280);
+      floater('Yum! +1 life', o.x, o.y - 30 * S, '#ffd9e1', 32);
+      sfx.yum();
+      return;
+    }
+    if (o.def.bad && immuneT > 0) {
+      // with brass knuckles on, a bee is just more points
+      combo += 1;
+      bestCombo = Math.max(bestCombo, combo);
+      const pts = 20 * comboMult();
+      score += pts;
+      shake = 0.15;
+      burst(o.x, o.y, ['#f6c445', '#222', '#f5d77a'], 18, 300);
+      floater('POW! +' + pts, o.x, o.y - 30 * S, '#ffd166', 36);
+      sfx.catch(combo);
+      return;
+    }
     if (o.def.bad) {
       shake = 0.35;
       burst(o.x, o.y, ['#f6c445', '#222', '#ff6b6b'], 18, 300);
@@ -493,29 +653,37 @@
   function update(dt) {
     clock += dt;
     for (const p of paws) updatePaw(p, dt);
-    if (paused) return;
+    if (paused || menuOpen) return;
 
     if (state === 'over') overT += dt;
 
-    // Spawning: real game while playing, a gentle parade on the title screen.
+    // Spawning: real game while playing, a gentle parade behind the landing page.
     spawnT -= dt;
     if (spawnT <= 0) {
       if (state === 'play') {
         spawn();
         if (gameTime > 25 && Math.random() < 0.25) spawn();
         spawnT = spawnInterval();
-      } else if (state === 'title') {
+      } else if (state === 'landing') {
         spawn();
         spawnT = 1.6;
       } else {
         spawnT = 1;
       }
     }
-    if (state === 'play') gameTime += dt;
+    if (state === 'play') {
+      gameTime += dt;
+      immuneT = Math.max(0, immuneT - dt);
+      if (DIFFS[diff].timer) {
+        timeLeft -= dt;
+        if (timeLeft <= 0) { timeLeft = 0; endGame(); }
+      }
+    }
 
     for (const o of objs) {
       o.t += dt;
       o.x += o.vx * dt;
+      if (o.def.pickup) o.y = o.baseY + Math.sin(o.t * 2.2) * 10 * S;
       if (o.type === 'butterfly') o.y = o.baseY + Math.sin(o.t * 2.6) * 32 * S;
       else if (o.type === 'fly') o.y = o.baseY + Math.sin(o.t * 9) * 16 * S + Math.sin(o.t * 3.1) * 10 * S;
       else if (o.type === 'bee') o.y = o.baseY + Math.sin(o.t * 5) * 10 * S;
@@ -543,7 +711,7 @@
       const gone = o.dir > 0 ? o.x > W + o.r * 3 : o.x < -o.r * 3;
       if (!gone) continue;
       o.dead = true;
-      if (state === 'play' && !o.def.bad) {
+      if (state === 'play' && DIFFS[diff].escapeHurts && !o.def.bad && !o.def.pickup) {
         const ex = o.dir > 0 ? W - 70 * S : 70 * S;
         floater('got away!', ex, o.y, '#ffb3a1', 26);
         shake = Math.max(shake, 0.15);
@@ -674,7 +842,85 @@
     ell(24, 4, 2.4, 2.4, '#fff');
   }
 
-  const DRAWERS = { mouse: drawMouse, yarn: drawYarn, butterfly: drawButterfly, fly: drawFly, bee: drawBee };
+  // Pickups pulse with a glow so they stand out.
+  function pickupGlow(o, color) {
+    const pulse = 0.5 + 0.5 * Math.sin(o.t * 6);
+    ell(0, 2, 42 + pulse * 6, 34 + pulse * 6, color);
+    const a = 0.4 + 0.6 * pulse;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = '#ffffff';
+    for (const [sx, sy, s] of [[30, -24, 6], [-32, 18, 4.5]]) {
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - s); ctx.lineTo(sx + s * 0.3, sy - s * 0.3); ctx.lineTo(sx + s, sy);
+      ctx.lineTo(sx + s * 0.3, sy + s * 0.3); ctx.lineTo(sx, sy + s); ctx.lineTo(sx - s * 0.3, sy + s * 0.3);
+      ctx.lineTo(sx - s, sy); ctx.lineTo(sx - s * 0.3, sy - s * 0.3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawKnuckles(o) {
+    pickupGlow(o, 'rgba(255, 215, 90, 0.25)');
+    // grip
+    ctx.beginPath();
+    ctx.moveTo(-30, 6);
+    ctx.quadraticCurveTo(0, 2, 30, 6);
+    ctx.quadraticCurveTo(35, 15, 22, 23);
+    ctx.quadraticCurveTo(0, 31, -22, 23);
+    ctx.quadraticCurveTo(-35, 15, -30, 6);
+    ctx.closePath();
+    ctx.fillStyle = '#d4a637';
+    ctx.fill();
+    ctx.strokeStyle = '#6e500f';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ell(0, 16, 16, 3, 'rgba(255,240,180,0.45)');
+    // four finger rings
+    for (let i = 0; i < 4; i++) {
+      const x = -21 + i * 14;
+      ctx.beginPath();
+      ctx.arc(x, -7, 8.5, 0, Math.PI * 2);
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = '#6e500f';
+      ctx.stroke();
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = '#e6bd4f';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, -7, 8.5, Math.PI * 1.1, Math.PI * 1.6);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,250,220,0.9)';
+      ctx.stroke();
+    }
+  }
+
+  function drawSnack(o) {
+    // a fish-shaped cat treat
+    pickupGlow(o, 'rgba(255, 170, 190, 0.25)');
+    ctx.beginPath();
+    ctx.moveTo(-14, 0);
+    ctx.lineTo(-32, -14);
+    ctx.quadraticCurveTo(-26, 0, -32, 14);
+    ctx.closePath();
+    ctx.fillStyle = '#d98a3a';
+    ctx.fill();
+    ctx.strokeStyle = '#7a4512';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ell(2, 0, 22, 13, '#e8a24f', '#7a4512', 2);
+    ctx.strokeStyle = 'rgba(122, 69, 18, 0.55)';
+    ctx.lineWidth = 1.5;
+    for (const x of [-8, -1, 6]) {
+      ctx.beginPath(); ctx.arc(x, 0, 6, -Math.PI / 2.4, Math.PI / 2.4); ctx.stroke();
+    }
+    ell(14, -4, 2.6, 2.6, '#3a2210');
+    ctx.beginPath(); ctx.arc(18, 3, 3, 0.2, Math.PI * 0.8); ctx.stroke();
+    ell(-2, -6, 8, 3, 'rgba(255,255,255,0.3)');
+  }
+
+  const DRAWERS = { mouse: drawMouse, yarn: drawYarn, butterfly: drawButterfly, fly: drawFly, bee: drawBee, knuckles: drawKnuckles, snack: drawSnack };
   const FLIES = { butterfly: true, fly: true, bee: true };
 
   function drawObject(o) {
@@ -865,6 +1111,17 @@
     drawLimb(CATS[catIndex], Math.hypot(dx, dy) / S, p.r / S, p.ext, true);
     ctx.restore();
 
+    // golden glow around the paws while the brass knuckles are on
+    if (immuneT > 0 && state === 'play') {
+      const fade = immuneT < 1.5 ? 0.5 + 0.5 * Math.sin(clock * 20) : 1; // flickers when about to run out
+      ctx.save();
+      ctx.globalAlpha = 0.85 * fade;
+      ell(tip.x, tip.y - 4 * S, p.r * 1.35, p.r * 1.2, null, '#ffd166', 5 * S);
+      ctx.globalAlpha = 0.25 * fade;
+      ell(tip.x, tip.y - 4 * S, p.r * 1.35, p.r * 1.2, '#ffd166');
+      ctx.restore();
+    }
+
     // key badge under each paw
     const bx = p.tipX0 + p.side * 92 * S;
     const by = H - 46 * S;
@@ -900,163 +1157,37 @@
       const mult = comboMult();
       text(`${combo} in a row${mult > 1 ? '  ×' + mult : ''}`, W / 2, 80 * hs, 20 * hs, mult > 1 ? '#ffe066' : '#ffe9c7');
     }
-    // nine lives, shown as paw prints
-    const ps = 1.25 * hs;
-    for (let i = 0; i < MAX_LIVES; i++) {
-      const x = 26 * hs + i * 24 * ps;
-      pawPrint(x + 1.5, 32 * hs + 2, ps, 'rgba(0,0,0,0.35)');
-      pawPrint(x, 32 * hs, ps, i < lives ? '#ffd9e1' : 'rgba(255,255,255,0.18)');
+    const d = DIFFS[diff];
+    if (d.timer) {
+      // Easy: a countdown instead of lives
+      const secs = Math.ceil(timeLeft);
+      const clockStr = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+      text(clockStr, 18 * hs, 34 * hs, 30 * hs, secs <= 10 ? '#ff8a7a' : '#ffffff', 'left');
+      text('time left', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
+    } else {
+      // nine lives, shown as paw prints
+      const ps = 1.25 * hs;
+      for (let i = 0; i < MAX_LIVES; i++) {
+        const x = 26 * hs + i * 24 * ps;
+        pawPrint(x + 1.5, 32 * hs + 2, ps, 'rgba(0,0,0,0.35)');
+        pawPrint(x, 32 * hs, ps, i < lives ? '#ffd9e1' : 'rgba(255,255,255,0.18)');
+      }
+      text('lives', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
     }
-    text('lives', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
-    text(`best ${best}`, W - 18 * hs, 32 * hs, 18 * hs, '#ffe9c7', 'right');
-    text(CATS[catIndex].name, W - 18 * hs, 58 * hs, 15 * hs, '#ffd58a', 'right');
-  }
+    text(`best ${best}`, W - 76, 32 * hs, 18 * hs, '#ffe9c7', 'right');
+    text(`${CATS[catIndex].name} · ${d.name}`, W - 76, 58 * hs, 15 * hs, d.color, 'right');
 
-  function panel(w, h) {
-    const x = (W - w) / 2, y = (H - h) / 2 - 60 * Math.min(1, H / 800);
-    ctx.fillStyle = 'rgba(38, 22, 10, 0.82)';
-    roundRectPath(ctx, x, y, w, h, 22);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 220, 160, 0.5)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    return { x, y, w, h };
-  }
-
-  function drawTitle() {
-    const hs = Math.max(0.62, Math.min(1.1, W / 760, H / 760));
-    const box = panel(Math.min(W - 30, 560 * hs), 360 * hs);
-    const cx = W / 2;
-    let y = box.y + 62 * hs;
-    text('Kee-Catch', cx, y, 64 * hs, '#ffd58a');
-    y += 52 * hs;
-    text('Swat whatever scurries past your paws!', cx, y, 19 * hs, '#ffe9c7');
-    y += 46 * hs;
-    const k1 = isTouch ? 'Tap the left side' : 'Press 1';
-    const k0 = isTouch ? 'tap the right side' : '0';
-    text(`${k1} for your left paw, ${k0} for your right.`, cx, y, 17 * hs, '#ffffff');
-    y += 34 * hs;
-    text('Catch mice, yarn, butterflies and flies.', cx, y, 17 * hs, '#ffffff');
-    y += 34 * hs;
-    text("Don't swat the bees!", cx, y, 19 * hs, '#ffb3a1');
-    y += 34 * hs;
-    text('Let something get away and you lose one of your 9 lives.', cx, y, 14 * hs, '#ffe9c7');
-    y += 52 * hs;
-    const blink = 0.55 + 0.45 * Math.sin(clock * 4);
-    text(isTouch ? 'Tap to choose your cat' : 'Press 1 or 0 to choose your cat', cx, y, 24 * hs, '#ffe066', 'center', blink);
-  }
-
-  // ---------- Choose your cat ----------
-  let cardRects = [];     // where each cat's card is on screen, for clicks and taps
-  let changeCatRect = null;
-  let hoverCard = -1;
-  const inRect = (x, y, r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-
-  function fitFont(str, size, maxW) {
-    ctx.font = `bold ${size}px ${FONT}`;
-    while (size > 8 && ctx.measureText(str).width > maxW) {
-      size -= 0.5;
-      ctx.font = `bold ${size}px ${FONT}`;
-    }
-    return size;
-  }
-
-  function drawSelect() {
-    const hs = Math.max(0.6, Math.min(1.1, W / 900, H / 760));
-    ctx.fillStyle = 'rgba(20, 12, 5, 0.6)';
-    ctx.fillRect(0, 0, W, H);
-
-    const cols = W >= 720 ? 3 : 2;
-    const rows = Math.ceil(CATS.length / cols);
-    const gap = 16 * hs;
-    const top = 118 * hs;
-    const cw = Math.min(240 * hs, (W - 32 - gap * (cols - 1)) / cols);
-    const ch = Math.min(cw * 1.15, (H - top - 24 - gap * (rows - 1)) / rows);
-    const nameZone = Math.max(56, 66 * hs);
-    const P = ch - nameZone;               // height of the paw picture
-    const x0 = (W - (cols * cw + (cols - 1) * gap)) / 2;
-
-    text('Choose your cat', W / 2, 48 * hs, Math.max(30, 48 * hs), '#ffd58a');
-    text(isTouch ? 'Tap a cat to start playing' : 'Press 1 – 6, or click a cat, to start playing',
-      W / 2, 90 * hs, Math.max(14, 18 * hs), '#ffe9c7');
-
-    cardRects = [];
-    CATS.forEach((cat, i) => {
-      const x = x0 + (i % cols) * (cw + gap);
-      const y = top + Math.floor(i / cols) * (ch + gap);
-      cardRects.push({ x, y, w: cw, h: ch });
-      const chosen = i === catIndex;
-      const hover = i === hoverCard;
-
-      ctx.save();
-      roundRectPath(ctx, x, y, cw, ch, 16 * hs);
-      ctx.fillStyle = hover ? 'rgba(78, 52, 26, 0.96)' : 'rgba(46, 29, 14, 0.94)';
+    // brass knuckles countdown
+    if (immuneT > 0 && state === 'play') {
+      const bw = 200 * hs, bh = 12 * hs, bx = W / 2 - bw / 2, by = 112 * hs;
+      text(`Bee-proof! ${immuneT.toFixed(1)}s`, W / 2, by - 14 * hs, 18 * hs, '#ffd166');
+      roundRectPath(ctx, bx, by, bw, bh, bh / 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fill();
-      ctx.lineWidth = chosen ? 4 : 2;
-      ctx.strokeStyle = chosen ? '#ffd58a' : 'rgba(255, 220, 160, 0.35)';
-      ctx.stroke();
-
-      // the paw picture: claws come out when you point at it
-      ctx.beginPath();
-      ctx.rect(x, y, cw, P);
-      ctx.clip();
-      const pr = P / 150;
-      ctx.translate(x + cw / 2, y + P);
-      ctx.scale(pr, pr);
-      drawLimb(cat, 84, 46, hover ? 1 : 0, false);
-      ctx.restore();
-
-      // number badge
-      const br = Math.max(12, 16 * hs);
-      ell(x + br + 8, y + br + 8, br, br, '#fff6e6', OUTLINE, 2);
-      ctx.save();
-      ctx.font = `bold ${br * 1.2}px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = OUTLINE;
-      ctx.fillText(String(i + 1), x + br + 8, y + br + 9);
-      ctx.restore();
-
-      text(cat.name, x + cw / 2, y + P + nameZone * 0.34, fitFont(cat.name, Math.max(17, 24 * hs), cw - 16), chosen ? '#ffd58a' : '#ffffff');
-      text(cat.desc, x + cw / 2, y + P + nameZone * 0.74, fitFont(cat.desc, Math.max(11, 14 * hs), cw - 14), '#ffe9c7');
-    });
-  }
-
-  function chooseCat(i) {
-    catIndex = i;
-    localStorage.setItem('keecatch-cat', String(i));
-    hoverCard = -1;
-    canvas.style.cursor = 'default';
-    startGame();
-  }
-
-  function drawGameOver() {
-    const hs = Math.max(0.62, Math.min(1.1, W / 760, H / 760));
-    const box = panel(Math.min(W - 30, 480 * hs), 360 * hs);
-    const cx = W / 2;
-    let y = box.y + 58 * hs;
-    text('Game over', cx, y, 52 * hs, '#ffd58a');
-    y += 64 * hs;
-    text(`Score: ${score}`, cx, y, 32 * hs, '#ffffff');
-    y += 42 * hs;
-    text(newBest ? 'New best score!' : `Best: ${best}`, cx, y, 20 * hs, newBest ? '#ffe066' : '#ffe9c7');
-    y += 32 * hs;
-    text(`Longest streak: ${bestCombo}`, cx, y, 17 * hs, '#ffe9c7');
-    if (overT > 0.8) {
-      y += 54 * hs;
-      const blink = 0.55 + 0.45 * Math.sin(clock * 4);
-      text(isTouch ? 'Tap to play again' : 'Press 1 or 0 to play again', cx, y, 22 * hs, '#ffe066', 'center', blink);
+      roundRectPath(ctx, bx, by, Math.max(bh, bw * (immuneT / IMMUNE_T)), bh, bh / 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fill();
     }
-    // "Change cat" button
-    const bw = 190 * hs, bh = 40 * hs;
-    changeCatRect = { x: cx - bw / 2, y: box.y + box.h - bh - 18 * hs, w: bw, h: bh };
-    roundRectPath(ctx, changeCatRect.x, changeCatRect.y, bw, bh, bh / 2);
-    ctx.fillStyle = '#5b83c2';
-    ctx.fill();
-    ctx.strokeStyle = '#ffe9c7';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    text(isTouch ? 'Change cat' : 'Change cat (C)', cx, changeCatRect.y + bh / 2 + 1, 17 * hs, '#ffffff');
   }
 
   function draw() {
@@ -1079,80 +1210,267 @@
     }
     ctx.restore();
 
-    if (state === 'play') drawHUD();
-    if (state === 'title') drawTitle();
-    if (state === 'select') drawSelect();
-    if (state === 'over') { drawHUD(); drawGameOver(); }
-    if (paused && state === 'play') {
-      const hs = Math.max(0.7, Math.min(1.1, W / 760));
-      panel(Math.min(W - 30, 360 * hs), 150 * hs);
-      text('Paused', W / 2, H / 2 - 60 * Math.min(1, H / 800) - 18 * hs, 44 * hs, '#ffd58a');
-      text('Press P to keep playing', W / 2, H / 2 - 60 * Math.min(1, H / 800) + 32 * hs, 18 * hs, '#ffe9c7');
-    }
+    if (state === 'play' || state === 'over') drawHUD();
   }
 
-  // ---------- Input ----------
-  function press(i) {
+  // ---------- Screens and menus (HTML on top of the game picture) ----------
+  const $ = (id) => document.getElementById(id);
+  const screens = { loading: $('loading'), landing: $('landing'), gear: $('gear'), menu: $('menu'), paused: $('paused'), over: $('gameover') };
+  const show = (el, on) => el.classList.toggle('hidden', !on);
+
+  // Draw one cat's paw into a small canvas (used on the cat cards).
+  function renderPawPreview(cv, cat, ext) {
+    const r = Math.min(window.devicePixelRatio || 1, 2);
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    cv.width = Math.round(w * r);
+    cv.height = Math.round(h * r);
+    const c = cv.getContext('2d');
+    const saved = ctx;
+    ctx = c;
+    c.setTransform(r, 0, 0, r, 0, 0);
+    c.clearRect(0, 0, w, h);
+    const pr = h / 150;
+    c.translate(w / 2, h);
+    c.scale(pr, pr);
+    drawLimb(cat, 84, 46, ext, false);
+    ctx = saved;
+  }
+
+  function renderAllPreviews() {
+    document.querySelectorAll('[data-cat]').forEach((el) => {
+      renderPawPreview(el.querySelector('canvas'), CATS[+el.dataset.cat], el.matches(':hover') ? 1 : 0);
+    });
+  }
+
+  function buildCatPickers() {
+    const grid = $('cat-grid');
+    const chips = $('menu-cats');
+    CATS.forEach((cat, i) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'cat-card';
+      card.dataset.cat = i;
+      card.setAttribute('aria-label', `${cat.name}: ${cat.desc}`);
+      card.innerHTML = `<span class="cat-num">${i + 1}</span><canvas></canvas><span class="cat-name">${cat.name}</span><span class="cat-desc">${cat.desc}</span>`;
+      grid.appendChild(card);
+
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'cat-chip';
+      chip.dataset.cat = i;
+      chip.innerHTML = `<canvas></canvas><span>${cat.name}</span>`;
+      chips.appendChild(chip);
+
+      for (const el of [card, chip]) {
+        const cv = el.querySelector('canvas');
+        el.addEventListener('mouseenter', () => renderPawPreview(cv, cat, 1));
+        el.addEventListener('mouseleave', () => renderPawPreview(cv, cat, 0));
+        el.addEventListener('click', () => { wakeAudio(); setCat(i); sfx.catch(4); });
+      }
+    });
+
+    document.querySelectorAll('[data-diff]').forEach((el) => {
+      el.addEventListener('click', () => {
+        wakeAudio();
+        setDiff(el.dataset.diff, !!el.closest('#menu'));
+        sfx.catch(2);
+      });
+    });
+  }
+
+  function setCat(i) {
+    catIndex = i;
+    localStorage.setItem('keecatch-cat', String(i));
+    refreshUI();
+  }
+
+  // From the in-game menu, a new difficulty starts a new game (the rules are different).
+  function setDiff(key, fromMenu) {
+    const changed = key !== diff;
+    diff = key;
+    localStorage.setItem('keecatch-diff', diff);
+    best = loadBest(diff);
+    if (changed && fromMenu && (state === 'play' || state === 'over')) { play(); return; }
+    refreshUI();
+  }
+
+  function refreshUI() {
+    document.querySelectorAll('[data-cat]').forEach((el) => {
+      const on = +el.dataset.cat === catIndex;
+      el.classList.toggle('selected', on);
+      el.setAttribute('aria-pressed', on);
+    });
+    document.querySelectorAll('[data-diff]').forEach((el) => {
+      const on = el.dataset.diff === diff;
+      el.classList.toggle('selected', on);
+      el.setAttribute('aria-pressed', on);
+    });
+    $('diff-desc').textContent = DIFFS[diff].lines.join(' ');
+    $('landing-best').textContent = best > 0 ? `Your best on ${DIFFS[diff].name}: ${best}` : '';
+    $('play-cat').textContent = CATS[catIndex].name;
+    $('btn-music').setAttribute('aria-checked', String(musicOn));
+    $('btn-sfx').setAttribute('aria-checked', String(sfxOn));
+    $('btn-pause').innerHTML = paused ? '▶&nbsp; Resume' : '⏸&nbsp; Paws game';
+    show($('btn-pause'), state === 'play');
+    show($('btn-home'), state === 'play' || state === 'over');
+    $('menu-diff-note').textContent = state === 'play' ? 'Picking a new difficulty starts a new game.' : '';
+  }
+
+  // ----- moving between screens -----
+  function goLanding() {
+    state = 'landing';
+    paused = false;
+    objs = [];
+    floaters = [];
+    spawnT = 0.3;
+    closeMenu();
+    show(screens.over, false);
+    show(screens.paused, false);
+    show(screens.landing, true);
+    show(screens.gear, true);
+    refreshUI();
+    requestAnimationFrame(renderAllPreviews);
+  }
+
+  function play() {
     wakeAudio();
-    if (state === 'title') { state = 'select'; sfx.swat(); return; }
-    if (state === 'select') return; // cats are picked with 1-6 or a click
-    if (state === 'over') { if (overT > 0.8) startGame(); return; }
-    if (paused) return;
-    swat(paws[i]);
+    closeMenu();
+    show(screens.landing, false);
+    show(screens.over, false);
+    show(screens.paused, false);
+    startGame();
+    refreshUI();
+    canvas.focus();
   }
 
+  function openMenu() {
+    if (state === 'loading') return;
+    menuOpen = true;
+    show(screens.menu, true);
+    screens.gear.setAttribute('aria-expanded', 'true');
+    refreshUI();
+    requestAnimationFrame(renderAllPreviews);
+    $('menu-close').focus();
+  }
+
+  function closeMenu() {
+    menuOpen = false;
+    show(screens.menu, false);
+    screens.gear.setAttribute('aria-expanded', 'false');
+  }
+
+  function setPaused(on) {
+    if (state !== 'play') return;
+    paused = on;
+    show(screens.paused, on);
+    refreshUI();
+    if (on) $('btn-resume').focus();
+  }
+
+  function showGameOver() {
+    const timesUp = DIFFS[diff].timer && lives > 0;
+    $('over-title').textContent = timesUp ? "Time's up!" : 'Game over';
+    $('over-score').textContent = score;
+    $('over-best').textContent = newBest ? `New best on ${DIFFS[diff].name}!` : `Best on ${DIFFS[diff].name}: ${best}`;
+    $('over-best').classList.toggle('new-best', newBest);
+    $('over-streak').textContent = `Longest streak: ${bestCombo}`;
+    show(screens.over, true);
+    refreshUI();
+    setTimeout(() => { if (state === 'over') $('btn-again').focus(); }, 900);
+  }
+
+  // ----- buttons -----
+  screens.gear.addEventListener('click', () => { wakeAudio(); menuOpen ? closeMenu() : openMenu(); });
+  $('menu-close').addEventListener('click', closeMenu);
+  screens.menu.addEventListener('click', (e) => { if (e.target === screens.menu) closeMenu(); });
+  $('btn-pause').addEventListener('click', () => { const p = !paused; closeMenu(); setPaused(p); });
+  $('btn-resume').addEventListener('click', () => setPaused(false));
+  $('btn-music').addEventListener('click', () => { wakeAudio(); setMusic(!musicOn); refreshUI(); });
+  $('btn-sfx').addEventListener('click', () => { wakeAudio(); setSfx(!sfxOn); refreshUI(); sfx.catch(3); });
+  $('btn-home').addEventListener('click', goLanding);
+  $('btn-play').addEventListener('click', play);
+  $('btn-again').addEventListener('click', () => { if (overT > 0.8) play(); });
+  $('btn-change').addEventListener('click', goLanding);
+  screens.landing.addEventListener('pointerdown', wakeAudio);
+
+  // ----- keyboard -----
   function digitOf(e) {
     const m = /^(Digit|Numpad)(\d)$/.exec(e.code || '');
     if (m) return Number(m[2]);
     return /^\d$/.test(e.key) ? Number(e.key) : -1;
   }
+  const onButton = () => document.activeElement && document.activeElement.tagName === 'BUTTON';
 
   window.addEventListener('keydown', (e) => {
-    if (e.repeat) return;
-    const n = digitOf(e);
-    if (state === 'select') {
-      wakeAudio();
-      if (n >= 1 && n <= CATS.length) { chooseCat(n - 1); e.preventDefault(); }
-      else if (e.key === 'Enter') chooseCat(catIndex);
-      else if (e.key === 'Escape') state = 'title';
+    if (e.repeat || state === 'loading') return;
+    wakeAudio();
+    if (e.key === 'Escape') {
+      menuOpen ? closeMenu() : openMenu();
+      e.preventDefault();
       return;
     }
-    if (n === 1) { press(0); e.preventDefault(); }
-    else if (n === 0) { press(1); e.preventDefault(); }
-    else if ((e.key === 'p' || e.key === 'P' || e.key === 'Escape') && state === 'play') paused = !paused;
-    else if ((e.key === 'c' || e.key === 'C') && state === 'over') state = 'select';
-    else if (e.key === 'm' || e.key === 'M') muted = !muted;
+    if (menuOpen) return;
+    const n = digitOf(e);
+
+    if (state === 'landing') {
+      if (n >= 1 && n <= CATS.length) { setCat(n - 1); sfx.catch(4); }
+      else if (/^[emh]$/i.test(e.key)) { setDiff({ e: 'easy', m: 'medium', h: 'hard' }[e.key.toLowerCase()], false); sfx.catch(2); }
+      else if ((e.key === 'Enter' || e.key === ' ') && !onButton()) { e.preventDefault(); play(); }
+      return;
+    }
+    if (state === 'over') {
+      if ((n === 1 || n === 0 || (e.key === 'Enter' && !onButton())) && overT > 0.8) { e.preventDefault(); play(); }
+      return;
+    }
+    if (state === 'play') {
+      if (e.key === 'p' || e.key === 'P') { setPaused(!paused); return; }
+      if (paused) return;
+      if (n === 1) { swat(paws[0]); e.preventDefault(); }
+      else if (n === 0) { swat(paws[1]); e.preventDefault(); }
+    }
   });
 
+  // ----- touch / mouse on the game itself: left half = left paw, right half = right paw -----
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    const x = e.clientX, y = e.clientY;
-    if (state === 'select') {
-      wakeAudio();
-      const i = cardRects.findIndex((r) => inRect(x, y, r));
-      if (i >= 0) chooseCat(i);
-      return;
-    }
-    if (state === 'over' && inRect(x, y, changeCatRect)) { state = 'select'; return; }
-    press(x < W / 2 ? 0 : 1);
+    wakeAudio();
+    if (state === 'play' && !paused && !menuOpen) swat(paws[e.clientX < W / 2 ? 0 : 1]);
   });
 
-  canvas.addEventListener('pointermove', (e) => {
-    if (state === 'select') {
-      hoverCard = cardRects.findIndex((r) => inRect(e.clientX, e.clientY, r));
-      canvas.style.cursor = hoverCard >= 0 ? 'pointer' : 'default';
-    } else if (state === 'over') {
-      canvas.style.cursor = inRect(e.clientX, e.clientY, changeCatRect) ? 'pointer' : 'default';
-    } else {
-      canvas.style.cursor = 'default';
-    }
-  });
+  window.addEventListener('blur', () => { if (state === 'play' && !menuOpen) setPaused(true); });
+  window.addEventListener('resize', () => { resize(); renderAllPreviews(); });
 
-  window.addEventListener('blur', () => { if (state === 'play') paused = true; });
-  window.addEventListener('resize', resize);
+  // ----- loading screen -----
+  function runLoading() {
+    const fill = $('load-fill');
+    const ball = $('load-ball');
+    const tip = $('load-tip');
+    const pct = $('load-pct');
+    const tips = ['Waking up the kitties…', 'Fluffing the rug…', 'Untangling the yarn…', 'Hiding the mice…', 'Sharpening claws…', 'Ready, set, pounce!'];
+    const DURATION = 2600;
+    const t0 = performance.now();
+    buildCatPickers();
+    let lastTip = -1;
+    function step(now) {
+      const p = Math.min(1, (now - t0) / DURATION);
+      const shown = 1 - Math.pow(1 - p, 2.2); // quick start, gentle finish
+      fill.style.width = (shown * 100).toFixed(1) + '%';
+      ball.style.left = (shown * 100).toFixed(1) + '%';
+      pct.textContent = Math.round(shown * 100) + '%';
+      const ti = Math.min(tips.length - 1, Math.floor(p * tips.length));
+      if (ti !== lastTip) { tip.textContent = tips[ti]; lastTip = ti; }
+      if (p < 1) { requestAnimationFrame(step); return; }
+      screens.loading.classList.add('fade-out');
+      goLanding();
+      setTimeout(() => show(screens.loading, false), 600);
+    }
+    requestAnimationFrame(step);
+  }
 
   // ---------- Go ----------
   resize();
+  runLoading();
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
