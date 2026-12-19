@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "kee-catch", "runtimeExecutable": "/usr/bin/python3", "runtimeArgs": ["-m", "http.server", "8417", "--bind", "127.0.0.1"], "port": 8417 }
+  ]
+}
