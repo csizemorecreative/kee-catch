@@ -4,6 +4,7 @@ Vibe coded kitty app. A casual browser game: you're a cat looking down at your o
 
 ## How to play
 
+- First, pick your cat: **Paxton**, **Nora**, **Ruby**, **Cosmo**, **Frankie** or **Viktor**. Each one has its own paws. Press 1–6 or click a cat. After a game, press **C** to switch cats.
 - **1** swats with your left paw, **0** with your right. On a phone or tablet, tap the left or right side of the screen.
 - Catch mice, yarn balls, butterflies and flies for points. Catching several in a row multiplies your points.
 - Don't swat the bees!

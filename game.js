@@ -7,11 +7,39 @@
   const ctx = canvas.getContext('2d');
 
   // ---------- Look ----------
-  const FUR = '#e39b52';
-  const FUR_DARK = '#c07432';
-  const FUR_LIGHT = '#f6c58f';
   const OUTLINE = '#6b3a17';
   const FONT = '"Arial Rounded MT Bold", "Trebuchet MS", system-ui, sans-serif';
+
+  // The cats you can play as. Each one changes how the paws look.
+  //   arm/paw/outline: fur colors   pattern: swirl | tortie | tuxedo
+  //   swirl: color of the tabby swirls   swirlStep: spacing (smaller = tighter swirls)
+  //   fluffy: medium-hair tufts   mittens: white paws
+  const CATS = [
+    { name: 'Paxton',  desc: 'Black & white, medium hair', pattern: 'tuxedo', fluffy: true,
+      arm: '#232024', paw: '#f7f4ef', outline: '#0b0a0b' },
+    { name: 'Nora',    desc: 'Tortoiseshell', pattern: 'tortie',
+      arm: '#2e231f', paw: '#3b2b24', outline: '#120c09', blotches: ['#d9822b', '#9a5526', '#e9a85a', '#6e3d1d'] },
+    { name: 'Ruby',    desc: 'Orange swirly', pattern: 'swirl',
+      arm: '#e39b52', swirl: '#b5652a', paw: '#f6c58f', outline: '#6b3a17', swirlStep: 44 },
+    { name: 'Cosmo',   desc: 'Gray swirl', pattern: 'swirl',
+      arm: '#878a91', swirl: '#4b4e55', paw: '#a7aab0', outline: '#2a2b30', swirlStep: 44 },
+    { name: 'Frankie', desc: 'Light gray swirl', pattern: 'swirl',
+      arm: '#c4c8ce', swirl: '#878c95', paw: '#d9dce1', outline: '#454850', swirlStep: 48 },
+    { name: 'Viktor',  desc: 'Light gray swirly', pattern: 'swirl', mittens: true,
+      arm: '#bfbab4', swirl: '#77716b', paw: '#f2efea', outline: '#45403b', swirlStep: 34 },
+  ];
+  let catIndex = Math.min(CATS.length - 1, Math.max(0, Number(localStorage.getItem('keecatch-cat') || 2)));
+
+  // Tortoiseshell patches: the same "random" spots every time, so the pattern doesn't flicker.
+  const TORTIE_SPOTS = (() => {
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const spots = [];
+    for (let i = 0; i < 46; i++) {
+      spots.push({ d: rnd() * 640, x: rnd() * 1.2 - 0.6, rx: 9 + rnd() * 16, ry: 7 + rnd() * 12, rot: rnd() * 3, c: Math.floor(rnd() * 4) });
+    }
+    return spots;
+  })();
 
   // ---------- Tuning ----------
   const MAX_LIVES = 9;
@@ -31,7 +59,7 @@
   // ---------- State ----------
   let W = 0, H = 0, S = 1, DPR = 1;
   let laneTop = 0, laneBot = 0;
-  let state = 'title';           // title | play | over
+  let state = 'title';           // title | select | play | over
   let paused = false;
   let score = 0, lives = MAX_LIVES, combo = 0, bestCombo = 0;
   let best = Number(localStorage.getItem('keecatch-best') || 0);
@@ -174,22 +202,7 @@
       }
     }
 
-    // Round braided rug under the action
-    const cx = W / 2, cy = (laneTop + laneBot) / 2 + 40 * S;
-    const rx = Math.min(W * 0.47, 430 * S), ry = rx * 0.62;
-    const rings = ['#35627f', '#e8d9b5', '#c95b4a', '#e8d9b5', '#35627f', '#d9a441', '#e8d9b5', '#c95b4a'];
-    b.fillStyle = 'rgba(0,0,0,0.2)';
-    b.beginPath(); b.ellipse(cx + 6 * S, cy + 10 * S, rx, ry, 0, 0, Math.PI * 2); b.fill();
-    rings.forEach((col, i) => {
-      const f = 1 - i / rings.length;
-      b.fillStyle = col;
-      b.beginPath(); b.ellipse(cx, cy, rx * f, ry * f, 0, 0, Math.PI * 2); b.fill();
-      b.strokeStyle = 'rgba(0,0,0,0.12)';
-      b.lineWidth = 2;
-      b.setLineDash([6 * S, 5 * S]);
-      b.stroke();
-      b.setLineDash([]);
-    });
+    drawDamaskRug(b);
 
     // Soft vignette
     const g = b.createRadialGradient(W / 2, H * 0.55, Math.min(W, H) * 0.3, W / 2, H * 0.55, Math.max(W, H) * 0.8);
@@ -197,6 +210,128 @@
     g.addColorStop(1, 'rgba(25,12,3,0.55)');
     b.fillStyle = g;
     b.fillRect(0, 0, W, H);
+  }
+
+  // ---------- Blue damask rug ----------
+  // One ornate, mirror-image damask flourish, centered at (0, 0), about 60 wide and 90 tall.
+  function damaskMotif(c, fill, line) {
+    c.fillStyle = fill;
+    c.strokeStyle = line;
+    c.lineWidth = 1.4;
+    for (const side of [-1, 1]) {
+      c.save();
+      c.scale(side, 1);
+      // big teardrop body
+      c.beginPath();
+      c.moveTo(0, -30);
+      c.bezierCurveTo(14, -20, 22, 4, 0, 30);
+      c.lineTo(0, -30);
+      c.fill();
+      // outer scrolls curling out from the waist
+      c.beginPath();
+      c.moveTo(2, 8);
+      c.bezierCurveTo(16, 20, 32, 14, 30, -2);
+      c.bezierCurveTo(29, -12, 18, -12, 19, -4);
+      c.bezierCurveTo(20, 2, 26, 2, 25, -3);
+      c.stroke();
+      c.beginPath();
+      c.moveTo(2, -12);
+      c.bezierCurveTo(14, -24, 28, -26, 30, -38);
+      c.bezierCurveTo(31, -44, 24, -46, 22, -41);
+      c.stroke();
+      // leaves
+      c.beginPath();
+      c.moveTo(0, 30);
+      c.quadraticCurveTo(16, 34, 20, 46);
+      c.quadraticCurveTo(6, 44, 0, 30);
+      c.fill();
+      c.beginPath();
+      c.moveTo(4, -2);
+      c.quadraticCurveTo(26, -6, 34, 10);
+      c.quadraticCurveTo(18, 12, 4, -2);
+      c.fill();
+      // little petals on top
+      c.beginPath();
+      c.moveTo(0, -30);
+      c.quadraticCurveTo(9, -40, 6, -50);
+      c.quadraticCurveTo(0, -42, 0, -30);
+      c.fill();
+      c.restore();
+    }
+    // center stem and buds
+    c.beginPath(); c.moveTo(0, 30); c.lineTo(0, 44); c.stroke();
+    c.beginPath(); c.ellipse(0, 47, 3.5, 4.5, 0, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(0, -54, 3, 4, 0, 0, Math.PI * 2); c.fill();
+  }
+
+  function drawDamaskRug(b) {
+    const cx = W / 2;
+    const cy = (laneTop + laneBot) / 2 + 30 * S;
+    const rw = Math.min(W * 0.92, 900 * S);
+    const rh = Math.min(H * 0.9, 560 * S);
+    const x = cx - rw / 2, y = cy - rh / 2;
+    const BASE = '#27497e', MOTIF = '#3f68a8', MOTIF_LINE = '#5b83c2', DEEP = '#1a3360';
+
+    // repeating damask tile (half-drop layout: one whole motif plus four quarter motifs at the corners)
+    const tw = 120 * S, th = 170 * S;
+    const tile = document.createElement('canvas');
+    tile.width = Math.max(1, Math.round(tw * DPR));
+    tile.height = Math.max(1, Math.round(th * DPR));
+    const t = tile.getContext('2d');
+    t.setTransform(DPR, 0, 0, DPR, 0, 0);
+    t.fillStyle = BASE;
+    t.fillRect(0, 0, tw, th);
+    for (const [mx, my] of [[tw / 2, th / 2], [0, 0], [tw, 0], [0, th], [tw, th]]) {
+      t.save();
+      t.translate(mx, my);
+      t.scale(S, S);
+      damaskMotif(t, MOTIF, MOTIF_LINE);
+      // small inner cut-out so the motif looks layered
+      t.fillStyle = BASE;
+      t.beginPath(); t.ellipse(0, 2, 4.5, 12, 0, 0, Math.PI * 2); t.fill();
+      t.restore();
+    }
+
+    // shadow, fringe, body, border
+    b.fillStyle = 'rgba(0,0,0,0.25)';
+    roundRectPath(b, x + 8 * S, y + 12 * S, rw, rh, 10 * S);
+    b.fill();
+    b.strokeStyle = '#e9e1cc';
+    b.lineWidth = 2.5 * S;
+    b.lineCap = 'round';
+    for (let fx = x + 10 * S; fx < x + rw - 6 * S; fx += 9 * S) {
+      b.beginPath(); b.moveTo(fx, y); b.lineTo(fx + 1.5 * S, y - 14 * S); b.stroke();
+      b.beginPath(); b.moveTo(fx, y + rh); b.lineTo(fx - 1.5 * S, y + rh + 14 * S); b.stroke();
+    }
+    roundRectPath(b, x, y, rw, rh, 10 * S);
+    b.fillStyle = DEEP;
+    b.fill();
+
+    const inset = 26 * S;
+    b.save();
+    roundRectPath(b, x + inset, y + inset, rw - inset * 2, rh - inset * 2, 6 * S);
+    b.clip();
+    const pat = b.createPattern(tile, 'repeat');
+    pat.setTransform(new DOMMatrix([1 / DPR, 0, 0, 1 / DPR, cx - tw / 2, cy - th / 2]));
+    b.fillStyle = pat;
+    b.fillRect(x, y, rw, rh);
+    b.restore();
+
+    // border: thin light lines with a little scalloped trim
+    b.strokeStyle = MOTIF_LINE;
+    b.lineWidth = 2 * S;
+    roundRectPath(b, x + 8 * S, y + 8 * S, rw - 16 * S, rh - 16 * S, 8 * S); b.stroke();
+    roundRectPath(b, x + inset, y + inset, rw - inset * 2, rh - inset * 2, 6 * S); b.stroke();
+    b.fillStyle = MOTIF;
+    const step = 22 * S;
+    for (let bx = x + 20 * S; bx < x + rw - 14 * S; bx += step) {
+      b.beginPath(); b.ellipse(bx, y + 17 * S, 4 * S, 4 * S, 0, 0, Math.PI * 2); b.fill();
+      b.beginPath(); b.ellipse(bx, y + rh - 17 * S, 4 * S, 4 * S, 0, 0, Math.PI * 2); b.fill();
+    }
+    for (let by = y + 20 * S + step; by < y + rh - 20 * S - step / 2; by += step) {
+      b.beginPath(); b.ellipse(x + 17 * S, by, 4 * S, 4 * S, 0, 0, Math.PI * 2); b.fill();
+      b.beginPath(); b.ellipse(x + rw - 17 * S, by, 4 * S, 4 * S, 0, 0, Math.PI * 2); b.fill();
+    }
   }
 
   // ---------- Paws ----------
@@ -554,51 +689,113 @@
   }
 
   // ---------- Drawing: the paws ----------
-  function drawPaw(p) {
-    const tip = pawTip(p);
-    const dx = tip.x - p.baseX, dy = tip.y - p.baseY;
-    const len = Math.hypot(dx, dy) / S;
-    const R = p.r / S;
+  // Fur markings on the arm, drawn while the arm shape is the clip. The paw tip is at (0, -len).
+  function drawArmPattern(cat, aw, len, R) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (cat.pattern === 'swirl') {
+      // classic tabby swirls: a curl with a curved band beneath it, alternating sides
+      const step = cat.swirlStep;
+      const big = step / 44;
+      ctx.strokeStyle = cat.swirl;
+      for (let i = 0, y = -len + R * 1.3; y < 90; y += step, i++) {
+        const sx = (i % 2 ? 1 : -1) * aw * 0.17;
+        ctx.lineWidth = 6.5 * Math.max(0.8, big);
+        ctx.beginPath();
+        for (let a = 0; a <= Math.PI * 3.1; a += 0.18) {
+          const r = (2 + a * 2.9) * big;
+          const px = sx + Math.cos(a + i * 1.3) * r;
+          const py = y + Math.sin(a + i * 1.3) * r * 0.8;
+          if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.lineWidth = 7 * Math.max(0.8, big);
+        ctx.beginPath();
+        ctx.moveTo(-aw / 2 - 4, y + step * 0.42);
+        ctx.bezierCurveTo(-aw * 0.15, y + step * 0.62, aw * 0.15, y + step * 0.3, aw / 2 + 4, y + step * 0.5);
+        ctx.stroke();
+      }
+    } else if (cat.pattern === 'tortie') {
+      // tortoiseshell: black fur with orange and brown patches
+      for (const s of TORTIE_SPOTS) {
+        const y = -len + s.d;
+        if (y > 90) continue;
+        ctx.beginPath();
+        ctx.ellipse(s.x * aw, y, s.rx, s.ry, s.rot, 0, Math.PI * 2);
+        ctx.fillStyle = cat.blotches[s.c];
+        ctx.fill();
+      }
+    } else if (cat.pattern === 'tuxedo') {
+      // black arm with a white sock that ends in a soft, fluffy edge
+      const sockEnd = -len + R * 1.05;
+      ctx.fillStyle = cat.paw;
+      ctx.beginPath();
+      ctx.moveTo(-aw / 2 - 4, -len - R);
+      ctx.lineTo(aw / 2 + 4, -len - R);
+      ctx.lineTo(aw / 2 + 4, sockEnd);
+      const teeth = 7;
+      for (let k = teeth; k >= 0; k--) {
+        const tx = -aw / 2 - 4 + ((aw + 8) * k) / teeth;
+        ctx.lineTo(tx, sockEnd + (k % 2 ? 9 : 0));
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Wispy tufts sticking out of the arm's sides, for medium-hair cats.
+  function drawArmTufts(cat, aw, len, R) {
+    for (const side of [-1, 1]) {
+      for (let y = -len + R * 0.4, k = 0; y < 90; y += 13, k++) {
+        const white = cat.pattern === 'tuxedo' && y < -len + R * 1.05;
+        const out = 5 + (k % 3) * 2.5;
+        ctx.beginPath();
+        ctx.moveTo(side * (aw / 2 - 4), y - 2);
+        ctx.quadraticCurveTo(side * (aw / 2 + out * 0.6), y + 2, side * (aw / 2 + out), y + 10);
+        ctx.lineTo(side * (aw / 2 - 4), y + 12);
+        ctx.closePath();
+        ctx.fillStyle = white ? cat.paw : cat.arm;
+        ctx.fill();
+        ctx.strokeStyle = cat.outline;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+  }
+
+  // One cat leg and paw, pointing up, in "paw units": the paw is centered at (0, -len), R is its size.
+  // ext (0 to 1) is how far the paw is swung out; claws show when it's out.
+  function drawLimb(cat, len, R, ext, withShadow) {
     const aw = R * 1.55;
 
-    ctx.save();
-    ctx.translate(p.baseX, p.baseY);
-    ctx.rotate(Math.atan2(dx, -dy));
-    ctx.scale(S, S);
+    if (withShadow) {
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      roundRectPath(ctx, -aw / 2 + 10, -len + 4, aw, len + 80, aw / 2);
+      ctx.fill();
+      ell(10, -len + 8, R * 1.1, R * 0.95, 'rgba(0,0,0,0.22)');
+    }
 
-    // shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    roundRectPath(ctx, -aw / 2 + 10, -len + 4, aw, len + 80, aw / 2);
-    ctx.fill();
-    ell(10, -len + 8, R * 1.1, R * 0.95, 'rgba(0,0,0,0.22)');
+    if (cat.fluffy) drawArmTufts(cat, aw, len, R);
 
     // arm
     roundRectPath(ctx, -aw / 2, -len, aw, len + 80, aw / 2);
-    ctx.fillStyle = FUR;
+    ctx.fillStyle = cat.arm;
     ctx.fill();
     ctx.save();
     ctx.clip();
-    ctx.strokeStyle = FUR_DARK;
-    ctx.lineWidth = 10;
-    ctx.lineCap = 'round';
-    for (let y = -len + R * 1.3; y < 80; y += 40) {
-      ctx.beginPath();
-      ctx.moveTo(-aw / 2 - 4, y + 8);
-      ctx.quadraticCurveTo(0, y - 8, aw / 2 + 4, y + 8);
-      ctx.stroke();
-    }
+    drawArmPattern(cat, aw, len, R);
     ctx.restore();
     roundRectPath(ctx, -aw / 2, -len, aw, len + 80, aw / 2);
-    ctx.strokeStyle = OUTLINE;
+    ctx.strokeStyle = cat.outline;
     ctx.lineWidth = 3;
     ctx.stroke();
 
     // claws come out when the paw is swatting
     const toes = [[-0.62, -0.55], [-0.22, -0.8], [0.22, -0.8], [0.62, -0.55]];
-    const claw = Math.max(0, (p.ext - 0.35) / 0.65);
+    const claw = Math.max(0, (ext - 0.35) / 0.65);
     if (claw > 0) {
       ctx.fillStyle = '#fffaf0';
-      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
       ctx.lineWidth = 1;
       for (const [tx, ty] of toes) {
         const cx = tx * R, cy = -len + ty * R - R * 0.22;
@@ -613,10 +810,59 @@
       }
     }
 
+    // fluffy cats get tufts of fur poking out around the paw
+    if (cat.fluffy) {
+      ctx.fillStyle = cat.paw;
+      ctx.strokeStyle = cat.outline;
+      ctx.lineWidth = 1.5;
+      for (const a of [-0.15, 0.25, 0.65, Math.PI - 0.65, Math.PI - 0.25, Math.PI + 0.15]) {
+        const ex = Math.cos(a) * R * 1.05, ey = -len + Math.sin(a) * R * 0.92;
+        const ox = Math.cos(a) * 8, oy = Math.sin(a) * 8;
+        ctx.beginPath();
+        ctx.moveTo(ex - oy * 0.5, ey + ox * 0.5);
+        ctx.lineTo(ex + ox, ey + oy);
+        ctx.lineTo(ex + oy * 0.5, ey - ox * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     // paw and toes
-    ell(0, -len, R * 1.05, R * 0.92, FUR_LIGHT, OUTLINE, 3);
-    for (const [tx, ty] of toes) ell(tx * R, -len + ty * R, R * 0.31, R * 0.28, FUR_LIGHT, OUTLINE, 2.5);
-    ell(0, -len + R * 0.15, R * 0.75, R * 0.55, FUR_LIGHT);
+    const pawColor = cat.paw;
+    ell(0, -len, R * 1.05, R * 0.92, pawColor, cat.outline, 3);
+    for (const [tx, ty] of toes) ell(tx * R, -len + ty * R, R * 0.31, R * 0.28, pawColor, cat.outline, 2.5);
+    ell(0, -len + R * 0.15, R * 0.75, R * 0.55, pawColor);
+    if (cat.pattern === 'tortie') {
+      // a couple of patches on the paw itself
+      ell(-R * 0.35, -len + R * 0.2, R * 0.38, R * 0.26, cat.blotches[0]);
+      ell(R * 0.45, -len - R * 0.15, R * 0.2, R * 0.16, cat.blotches[2]);
+      ell(R * 0.22, -len - R * 0.72, R * 0.2, R * 0.16, cat.blotches[0]);
+    }
+    if (cat.pattern === 'swirl' && !cat.mittens) {
+      // faint tabby ticking on the top of the paw
+      ctx.strokeStyle = cat.swirl;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      for (const dx of [-0.3, 0, 0.3]) {
+        ctx.beginPath();
+        ctx.moveTo(dx * R, -len + R * 0.45);
+        ctx.lineTo(dx * R * 1.15, -len + R * 0.05);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function drawPaw(p) {
+    const tip = pawTip(p);
+    const dx = tip.x - p.baseX, dy = tip.y - p.baseY;
+    ctx.save();
+    ctx.translate(p.baseX, p.baseY);
+    ctx.rotate(Math.atan2(dx, -dy));
+    ctx.scale(S, S);
+    drawLimb(CATS[catIndex], Math.hypot(dx, dy) / S, p.r / S, p.ext, true);
     ctx.restore();
 
     // key badge under each paw
@@ -663,6 +909,7 @@
     }
     text('lives', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
     text(`best ${best}`, W - 18 * hs, 32 * hs, 18 * hs, '#ffe9c7', 'right');
+    text(CATS[catIndex].name, W - 18 * hs, 58 * hs, 15 * hs, '#ffd58a', 'right');
   }
 
   function panel(w, h) {
@@ -696,12 +943,96 @@
     text('Let something get away and you lose one of your 9 lives.', cx, y, 14 * hs, '#ffe9c7');
     y += 52 * hs;
     const blink = 0.55 + 0.45 * Math.sin(clock * 4);
-    text(isTouch ? 'Tap to start' : 'Press 1 or 0 to start', cx, y, 24 * hs, '#ffe066', 'center', blink);
+    text(isTouch ? 'Tap to choose your cat' : 'Press 1 or 0 to choose your cat', cx, y, 24 * hs, '#ffe066', 'center', blink);
+  }
+
+  // ---------- Choose your cat ----------
+  let cardRects = [];     // where each cat's card is on screen, for clicks and taps
+  let changeCatRect = null;
+  let hoverCard = -1;
+  const inRect = (x, y, r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+
+  function fitFont(str, size, maxW) {
+    ctx.font = `bold ${size}px ${FONT}`;
+    while (size > 8 && ctx.measureText(str).width > maxW) {
+      size -= 0.5;
+      ctx.font = `bold ${size}px ${FONT}`;
+    }
+    return size;
+  }
+
+  function drawSelect() {
+    const hs = Math.max(0.6, Math.min(1.1, W / 900, H / 760));
+    ctx.fillStyle = 'rgba(20, 12, 5, 0.6)';
+    ctx.fillRect(0, 0, W, H);
+
+    const cols = W >= 720 ? 3 : 2;
+    const rows = Math.ceil(CATS.length / cols);
+    const gap = 16 * hs;
+    const top = 118 * hs;
+    const cw = Math.min(240 * hs, (W - 32 - gap * (cols - 1)) / cols);
+    const ch = Math.min(cw * 1.15, (H - top - 24 - gap * (rows - 1)) / rows);
+    const nameZone = Math.max(56, 66 * hs);
+    const P = ch - nameZone;               // height of the paw picture
+    const x0 = (W - (cols * cw + (cols - 1) * gap)) / 2;
+
+    text('Choose your cat', W / 2, 48 * hs, Math.max(30, 48 * hs), '#ffd58a');
+    text(isTouch ? 'Tap a cat to start playing' : 'Press 1 – 6, or click a cat, to start playing',
+      W / 2, 90 * hs, Math.max(14, 18 * hs), '#ffe9c7');
+
+    cardRects = [];
+    CATS.forEach((cat, i) => {
+      const x = x0 + (i % cols) * (cw + gap);
+      const y = top + Math.floor(i / cols) * (ch + gap);
+      cardRects.push({ x, y, w: cw, h: ch });
+      const chosen = i === catIndex;
+      const hover = i === hoverCard;
+
+      ctx.save();
+      roundRectPath(ctx, x, y, cw, ch, 16 * hs);
+      ctx.fillStyle = hover ? 'rgba(78, 52, 26, 0.96)' : 'rgba(46, 29, 14, 0.94)';
+      ctx.fill();
+      ctx.lineWidth = chosen ? 4 : 2;
+      ctx.strokeStyle = chosen ? '#ffd58a' : 'rgba(255, 220, 160, 0.35)';
+      ctx.stroke();
+
+      // the paw picture: claws come out when you point at it
+      ctx.beginPath();
+      ctx.rect(x, y, cw, P);
+      ctx.clip();
+      const pr = P / 150;
+      ctx.translate(x + cw / 2, y + P);
+      ctx.scale(pr, pr);
+      drawLimb(cat, 84, 46, hover ? 1 : 0, false);
+      ctx.restore();
+
+      // number badge
+      const br = Math.max(12, 16 * hs);
+      ell(x + br + 8, y + br + 8, br, br, '#fff6e6', OUTLINE, 2);
+      ctx.save();
+      ctx.font = `bold ${br * 1.2}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = OUTLINE;
+      ctx.fillText(String(i + 1), x + br + 8, y + br + 9);
+      ctx.restore();
+
+      text(cat.name, x + cw / 2, y + P + nameZone * 0.34, fitFont(cat.name, Math.max(17, 24 * hs), cw - 16), chosen ? '#ffd58a' : '#ffffff');
+      text(cat.desc, x + cw / 2, y + P + nameZone * 0.74, fitFont(cat.desc, Math.max(11, 14 * hs), cw - 14), '#ffe9c7');
+    });
+  }
+
+  function chooseCat(i) {
+    catIndex = i;
+    localStorage.setItem('keecatch-cat', String(i));
+    hoverCard = -1;
+    canvas.style.cursor = 'default';
+    startGame();
   }
 
   function drawGameOver() {
     const hs = Math.max(0.62, Math.min(1.1, W / 760, H / 760));
-    const box = panel(Math.min(W - 30, 480 * hs), 300 * hs);
+    const box = panel(Math.min(W - 30, 480 * hs), 360 * hs);
     const cx = W / 2;
     let y = box.y + 58 * hs;
     text('Game over', cx, y, 52 * hs, '#ffd58a');
@@ -716,6 +1047,16 @@
       const blink = 0.55 + 0.45 * Math.sin(clock * 4);
       text(isTouch ? 'Tap to play again' : 'Press 1 or 0 to play again', cx, y, 22 * hs, '#ffe066', 'center', blink);
     }
+    // "Change cat" button
+    const bw = 190 * hs, bh = 40 * hs;
+    changeCatRect = { x: cx - bw / 2, y: box.y + box.h - bh - 18 * hs, w: bw, h: bh };
+    roundRectPath(ctx, changeCatRect.x, changeCatRect.y, bw, bh, bh / 2);
+    ctx.fillStyle = '#5b83c2';
+    ctx.fill();
+    ctx.strokeStyle = '#ffe9c7';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    text(isTouch ? 'Change cat' : 'Change cat (C)', cx, changeCatRect.y + bh / 2 + 1, 17 * hs, '#ffffff');
   }
 
   function draw() {
@@ -740,6 +1081,7 @@
 
     if (state === 'play') drawHUD();
     if (state === 'title') drawTitle();
+    if (state === 'select') drawSelect();
     if (state === 'over') { drawHUD(); drawGameOver(); }
     if (paused && state === 'play') {
       const hs = Math.max(0.7, Math.min(1.1, W / 760));
@@ -752,23 +1094,58 @@
   // ---------- Input ----------
   function press(i) {
     wakeAudio();
-    if (state === 'title') { startGame(); swat(paws[i]); return; }
+    if (state === 'title') { state = 'select'; sfx.swat(); return; }
+    if (state === 'select') return; // cats are picked with 1-6 or a click
     if (state === 'over') { if (overT > 0.8) startGame(); return; }
     if (paused) return;
     swat(paws[i]);
   }
 
+  function digitOf(e) {
+    const m = /^(Digit|Numpad)(\d)$/.exec(e.code || '');
+    if (m) return Number(m[2]);
+    return /^\d$/.test(e.key) ? Number(e.key) : -1;
+  }
+
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
-    if (e.key === '1' || e.code === 'Numpad1' || e.code === 'Digit1') { press(0); e.preventDefault(); }
-    else if (e.key === '0' || e.code === 'Numpad0' || e.code === 'Digit0') { press(1); e.preventDefault(); }
+    const n = digitOf(e);
+    if (state === 'select') {
+      wakeAudio();
+      if (n >= 1 && n <= CATS.length) { chooseCat(n - 1); e.preventDefault(); }
+      else if (e.key === 'Enter') chooseCat(catIndex);
+      else if (e.key === 'Escape') state = 'title';
+      return;
+    }
+    if (n === 1) { press(0); e.preventDefault(); }
+    else if (n === 0) { press(1); e.preventDefault(); }
     else if ((e.key === 'p' || e.key === 'P' || e.key === 'Escape') && state === 'play') paused = !paused;
+    else if ((e.key === 'c' || e.key === 'C') && state === 'over') state = 'select';
     else if (e.key === 'm' || e.key === 'M') muted = !muted;
   });
 
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    press(e.clientX < W / 2 ? 0 : 1);
+    const x = e.clientX, y = e.clientY;
+    if (state === 'select') {
+      wakeAudio();
+      const i = cardRects.findIndex((r) => inRect(x, y, r));
+      if (i >= 0) chooseCat(i);
+      return;
+    }
+    if (state === 'over' && inRect(x, y, changeCatRect)) { state = 'select'; return; }
+    press(x < W / 2 ? 0 : 1);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (state === 'select') {
+      hoverCard = cardRects.findIndex((r) => inRect(e.clientX, e.clientY, r));
+      canvas.style.cursor = hoverCard >= 0 ? 'pointer' : 'default';
+    } else if (state === 'over') {
+      canvas.style.cursor = inRect(e.clientX, e.clientY, changeCatRect) ? 'pointer' : 'default';
+    } else {
+      canvas.style.cursor = 'default';
+    }
   });
 
   window.addEventListener('blur', () => { if (state === 'play') paused = true; });
