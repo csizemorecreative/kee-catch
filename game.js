@@ -91,6 +91,7 @@
   // ---------- State ----------
   let W = 0, H = 0, S = 1, DPR = 1;
   let laneTop = 0, laneBot = 0;
+  let SY = 1; // vertical scale; bigger than S on tall phone screens
   let state = 'loading';         // loading | landing | play | over
   let paused = false;
   let menuOpen = false;
@@ -286,20 +287,30 @@
     canvas.height = Math.round(H * DPR);
     canvas.style.width = W + 'px';
     canvas.style.height = H + 'px';
-    S = Math.max(0.5, Math.min(W / 900, H / 720, 1.4));
+    // Tall screens (phones held upright) get their own sizing: things are scaled to the width,
+    // and the arms reach further up (SY) so the play area fills the screen instead of the bottom quarter.
+    const tall = H > W * 1.15;
+    if (tall) {
+      S = Math.max(0.55, Math.min(W / 560, 1));
+      SY = Math.max(S, Math.min((H * 0.5) / 400, S * 2));
+    } else {
+      // short screens (phones held sideways) use a little more of their height
+      S = Math.max(0.5, Math.min(W / 900, H < 600 ? H / 600 : H / 720, 1.4));
+      SY = S;
+    }
 
     for (const p of paws) {
       p.baseX = W / 2 + p.side * 250 * S;  // shoulder, just below the screen
       p.baseY = H + 70 * S;
       p.tipX0 = W / 2 + p.side * 175 * S;  // paw tucked in
-      p.tipY0 = H - 120 * S;
+      p.tipY0 = H - 120 * SY;
       p.tipX1 = W / 2 + p.side * 135 * S;  // paw fully out
-      p.tipY1 = H - 400 * S;
+      p.tipY1 = H - 400 * SY;
       p.r = 46 * S;
     }
     // Things cross the floor in this band: out of reach of a tucked paw, in reach of a swat.
-    laneTop = H - 455 * S;
-    laneBot = H - 345 * S;
+    laneTop = H - 455 * SY;
+    laneBot = H - 345 * SY;
     buildBackground();
   }
 
@@ -397,9 +408,9 @@
 
   function drawDamaskRug(b) {
     const cx = W / 2;
-    const cy = (laneTop + laneBot) / 2 + 30 * S;
+    const cy = (laneTop + laneBot) / 2 + 30 * SY;
     const rw = Math.min(W * 0.92, 900 * S);
-    const rh = Math.min(H * 0.9, 560 * S);
+    const rh = Math.min(H * 0.9, 560 * SY);
     const x = cx - rw / 2, y = cy - rh / 2;
     const BASE = '#27497e', MOTIF = '#3f68a8', MOTIF_LINE = '#5b83c2', DEEP = '#1a3360';
 
@@ -1176,10 +1187,11 @@
       ctx.restore();
     }
 
-    // key badge under each paw
-    const bx = p.tipX0 + p.side * 92 * S;
-    const by = H - 46 * S;
+    // key badge under each paw (keyboards only: on touch screens the countdown explains tapping)
+    if (isTouch) return;
     const br = 22 * Math.max(0.8, S);
+    const bx = Math.min(W - br - 8, Math.max(br + 8, p.tipX0 + p.side * 92 * S)); // stay on screen
+    const by = H - 46 * S;
     const lit = p.flash > 0;
     ell(bx, by + 3, br, br, 'rgba(0,0,0,0.3)');
     ell(bx, by, br, br, lit ? '#ffe066' : '#fff6e6', OUTLINE, 3);
@@ -1188,10 +1200,7 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = OUTLINE;
-    ctx.fillText(isTouch ? 'tap' : p.label, bx, by + 1);
-    if (isTouch) {
-      ctx.font = `bold ${br * 0.7}px ${FONT}`;
-    }
+    ctx.fillText(p.label, bx, by + 1);
     ctx.restore();
   }
 
@@ -1219,12 +1228,19 @@
       text(clockStr, 18 * hs, 34 * hs, 30 * hs, secs <= 10 ? '#ff8a7a' : '#ffffff', 'left');
       text('time left', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
     } else {
-      // nine lives, shown as paw prints
       const ps = 1.25 * hs;
-      for (let i = 0; i < MAX_LIVES; i++) {
-        const x = 26 * hs + i * 24 * ps;
-        pawPrint(x + 1.5, 32 * hs + 2, ps, 'rgba(0,0,0,0.35)');
-        pawPrint(x, 32 * hs, ps, i < lives ? '#ffd9e1' : 'rgba(255,255,255,0.18)');
+      if (W >= 640) {
+        // nine lives, shown as paw prints
+        for (let i = 0; i < MAX_LIVES; i++) {
+          const x = 26 * hs + i * 24 * ps;
+          pawPrint(x + 1.5, 32 * hs + 2, ps, 'rgba(0,0,0,0.35)');
+          pawPrint(x, 32 * hs, ps, i < lives ? '#ffd9e1' : 'rgba(255,255,255,0.18)');
+        }
+      } else {
+        // narrow screens: one paw print and a number, so it never runs into the score
+        pawPrint(30 * hs + 1.5, 32 * hs + 2, ps * 1.3, 'rgba(0,0,0,0.35)');
+        pawPrint(30 * hs, 32 * hs, ps * 1.3, '#ffd9e1');
+        text(`×${lives}`, 46 * hs, 34 * hs, 26 * hs, '#ffffff', 'left');
       }
       text('lives', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
     }
@@ -1277,8 +1293,11 @@
       const frac = (countdown / (COUNTDOWN_T / 3)) % 1;
       const size = (reduceMotion ? 110 : 90 + 40 * frac) * hs;
       text(String(Math.min(3, n)), W / 2, cy, size, '#ffd166');
-      const hint = isTouch ? 'Tap left or right to swat' : '1 or ←  left paw     ·     0 or →  right paw';
-      text(hint, W / 2, cy + 90 * hs, 22 * hs, '#ffffff');
+      if (isTouch) text('Tap left or right to swat', W / 2, cy + 90 * hs, 22 * hs, '#ffffff');
+      else if (W < 640) {
+        text('1 or ←  left paw', W / 2, cy + 86 * hs, 22 * hs, '#ffffff');
+        text('0 or →  right paw', W / 2, cy + 116 * hs, 22 * hs, '#ffffff');
+      } else text('1 or ←  left paw     ·     0 or →  right paw', W / 2, cy + 90 * hs, 22 * hs, '#ffffff');
     } else if (gameTime < 0.7) {
       text('Go!', W / 2, cy, 110 * hs, '#8fe08a', 'center', 1 - gameTime / 0.7);
     }

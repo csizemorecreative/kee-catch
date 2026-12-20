@@ -201,7 +201,8 @@ kbd {
 
 .logo {
   margin: 0;
-  font-size: clamp(48px, 11vw, 96px);
+  font-size: clamp(38px, 11.5vw, 80px);
+  white-space: nowrap; /* never split "Kee-Catch" across lines */
   line-height: 1;
   letter-spacing: 1px;
   color: var(--gold);
