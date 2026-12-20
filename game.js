@@ -29,7 +29,7 @@
     { name: 'Viktor',  desc: 'Light gray swirly', pattern: 'swirl', mittens: true,
       arm: '#bfbab4', swirl: '#77716b', paw: '#f2efea', outline: '#45403b', swirlStep: 34 },
   ];
-  let catIndex = Math.min(CATS.length - 1, Math.max(0, Number(localStorage.getItem('keecatch-cat') || 2)));
+  let catIndex = 0; // Paxton. The New game screen always starts on Paxton.
 
   // Tortoiseshell patches: the same "random" spots every time, so the pattern doesn't flicker.
   const TORTIE_SPOTS = (() => {
@@ -52,7 +52,7 @@
   const TYPES = {
     mouse:     { pts: 10, r: 30, speed: [150, 230] },
     yarn:      { pts: 5,  r: 27, speed: [110, 170], colors: ['#e0505a', '#5b8fd6', '#9b6bd1', '#3fae7a', '#f0a830'] },
-    butterfly: { pts: 15, r: 24, speed: [90, 140],  colors: ['#4fb3e8', '#f27ab0', '#f5b83d', '#8ad04f'] },
+    butterfly: { pts: 15, r: 24, speed: [90, 140],  colors: ['#4fb3e8', '#f27ab0', '#b48cf0', '#8ad04f'] }, // no yellow, so they never look like bees
     fly:       { pts: 25, r: 15, speed: [250, 340] },
     bee:       { pts: 0,  r: 24, speed: [130, 190], bad: true },
     // Medium-mode pickups: swat them to grab them.
@@ -99,6 +99,15 @@
   let newBest = false;
   let timeLeft = 0, immuneT = 0;
   let gameTime = 0, clock = 0, spawnT = 0, overT = 0, shake = 0;
+  let countdown = 0;                                 // seconds left in the 3-2-1 before a game starts
+  let stats = { caught: 0, escaped: 0, stings: 0 }; // shown on the game-over screen
+  let seenThisGame = new Set();                      // first bee / knuckles / snack of a game gets a label
+  const COUNTDOWN_T = 2.4;
+
+  // Reduce motion: no screen shake, flashing or bouncing. Defaults to the device's own setting.
+  const prefersLessMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let reduceMotion = localStorage.getItem('keecatch-motion') ? localStorage.getItem('keecatch-motion') === 'reduce' : prefersLessMotion;
+  function addShake(amount) { if (!reduceMotion) shake = Math.max(shake, amount); }
   let objs = [], particles = [], floaters = [];
 
   const paws = [
@@ -513,10 +522,15 @@
     immuneT = 0;
     best = loadBest(diff);
     spawnT = 0.6;
+    countdown = COUNTDOWN_T;
+    stats = { caught: 0, escaped: 0, stings: 0 };
+    seenThisGame = new Set();
     objs = [];
     particles = [];
     floaters = [];
     sfx.start();
+    const d = DIFFS[diff];
+    announce(`Get ready. Playing as ${CATS[catIndex].name} on ${d.name}. ${d.timer ? 'You have 2 minutes.' : 'You have 9 lives.'} Press 1 or left arrow for your left paw, 0 or right arrow for your right paw.`);
   }
 
   function endGame() {
@@ -530,6 +544,8 @@
     }
     sfx.over();
     showGameOver();
+    const timesUp = DIFFS[diff].timer && lives > 0;
+    announce(`${timesUp ? "Time's up" : 'Game over'}. You scored ${score} points.${newBest ? ' New best score!' : ''}`, true);
   }
 
   // Gets harder over time: more things, faster, and more bees.
@@ -574,7 +590,15 @@
       t: Math.random() * 10,
       color: def.colors ? pick(def.colors) : null,
       dead: false,
+      label: null,
     });
+    const o = objs[objs.length - 1];
+    const LABELS = { bee: "Bee: don't swat!", knuckles: 'Swat to grab: bee-proof!', snack: 'Snack: swat for +1 life' };
+    if (state === 'play' && LABELS[type] && !seenThisGame.has(type)) {
+      seenThisGame.add(type);
+      o.label = LABELS[type];
+      announce(type === 'bee' ? "Here comes a bee. Don't swat it!" : type === 'knuckles' ? 'Brass knuckles are coming. Swat them to be bee-proof.' : 'A snack is coming. Swat it for an extra life.');
+    }
   }
 
   function burst(x, y, colors, n = 14, power = 260) {
@@ -589,10 +613,11 @@
     floaters.push({ str, x, y, color, size, life: 0, max: 0.9 });
   }
 
-  function loseLife() {
+  function loseLife(reason) {
     lives -= 1;
     combo = 0;
-    if (lives <= 0) { lives = 0; endGame(); }
+    if (lives <= 0) { lives = 0; endGame(); return; }
+    announce(`${reason}. ${lives} ${lives === 1 ? 'life' : 'lives'} left.`, true);
   }
 
   function caught(o) {
@@ -602,6 +627,7 @@
       floater('Brass knuckles!', o.x, o.y - 30 * S, '#ffd166', 34);
       floater('Bees can\'t hurt you', o.x, o.y + 6 * S, '#fff1c2', 20);
       sfx.power();
+      announce('Bee-proof for 5 seconds!', true);
       return;
     }
     if (o.type === 'snack') {
@@ -609,6 +635,7 @@
       burst(o.x, o.y, ['#e8a24f', '#ffd9a0', '#ff9db0'], 18, 280);
       floater('Yum! +1 life', o.x, o.y - 30 * S, '#ffd9e1', 32);
       sfx.yum();
+      announce(`Yum! Extra life. ${lives} lives.`, true);
       return;
     }
     if (o.def.bad && immuneT > 0) {
@@ -617,23 +644,27 @@
       bestCombo = Math.max(bestCombo, combo);
       const pts = 20 * comboMult();
       score += pts;
-      shake = 0.15;
+      addShake(0.15);
+      stats.caught += 1;
       burst(o.x, o.y, ['#f6c445', '#222', '#f5d77a'], 18, 300);
       floater('POW! +' + pts, o.x, o.y - 30 * S, '#ffd166', 36);
       sfx.catch(combo);
       return;
     }
     if (o.def.bad) {
-      shake = 0.35;
+      addShake(0.35);
+      stats.stings += 1;
       burst(o.x, o.y, ['#f6c445', '#222', '#ff6b6b'], 18, 300);
       floater('OUCH!', o.x, o.y - 30 * S, '#ff7a7a', 40);
       sfx.sting();
-      loseLife();
+      loseLife('Ouch, a bee sting');
       return;
     }
     combo += 1;
+    stats.caught += 1;
     bestCombo = Math.max(bestCombo, combo);
     const mult = comboMult();
+    if (combo > 0 && combo % 5 === 0) announce(`${combo} in a row! Points times ${mult}.`);
     const pts = o.def.pts * mult;
     score += pts;
     const colors = {
@@ -658,8 +689,14 @@
     if (state === 'over') overT += dt;
 
     // Spawning: real game while playing, a gentle parade behind the landing page.
+    if (state === 'play' && countdown > 0) {
+      const before = Math.ceil(countdown);
+      countdown = Math.max(0, countdown - dt);
+      if (Math.ceil(countdown) !== before && countdown > 0) sfx.swat();
+      if (countdown === 0) { sfx.start(); announce('Go!'); }
+    }
     spawnT -= dt;
-    if (spawnT <= 0) {
+    if (spawnT <= 0 && !(state === 'play' && countdown > 0) && state !== 'landing') {
       if (state === 'play') {
         spawn();
         if (gameTime > 25 && Math.random() < 0.25) spawn();
@@ -671,11 +708,16 @@
         spawnT = 1;
       }
     }
-    if (state === 'play') {
+    if (state === 'play' && countdown === 0) {
       gameTime += dt;
+      const wasImmune = immuneT > 0;
       immuneT = Math.max(0, immuneT - dt);
+      if (wasImmune && immuneT === 0) announce('Bee-proof is over. Watch out for bees!', true);
       if (DIFFS[diff].timer) {
+        const secsBefore = Math.ceil(timeLeft);
         timeLeft -= dt;
+        const secs = Math.ceil(timeLeft);
+        if (secs !== secsBefore && (secs === 60 || secs === 30 || secs === 10)) announce(`${secs} seconds left.`);
         if (timeLeft <= 0) { timeLeft = 0; endGame(); }
       }
     }
@@ -711,12 +753,17 @@
       const gone = o.dir > 0 ? o.x > W + o.r * 3 : o.x < -o.r * 3;
       if (!gone) continue;
       o.dead = true;
-      if (state === 'play' && DIFFS[diff].escapeHurts && !o.def.bad && !o.def.pickup) {
+      if (state === 'play' && !o.def.bad && !o.def.pickup) {
+        stats.escaped += 1;
         const ex = o.dir > 0 ? W - 70 * S : 70 * S;
-        floater('got away!', ex, o.y, '#ffb3a1', 26);
-        shake = Math.max(shake, 0.15);
-        sfx.escape();
-        loseLife();
+        if (DIFFS[diff].escapeHurts) {
+          floater('got away!', ex, o.y, '#ffb3a1', 26);
+          addShake(0.15);
+          sfx.escape();
+          loseLife(`A ${o.type === 'yarn' ? 'yarn ball' : o.type} got away`);
+        } else {
+          floater('missed', ex, o.y, 'rgba(255, 240, 220, 0.8)', 20); // no penalty, but you can tell
+        }
       }
     }
     objs = objs.filter((o) => !o.dead);
@@ -932,6 +979,13 @@
     ctx.scale(S * o.dir, S);
     DRAWERS[o.type](o);
     ctx.restore();
+    if (o.label) {
+      const ls = Math.max(15, 18 * S);
+      ctx.font = `bold ${ls}px ${FONT}`;
+      const half = ctx.measureText(o.label).width / 2 + 12;
+      const lx = Math.min(W - half, Math.max(half, o.x)); // keep the label on screen while the thing walks in
+      text(o.label, lx, o.y - o.r - 26 * S, ls, o.def.bad ? '#ffb3a1' : '#ffe066');
+    }
   }
 
   // ---------- Drawing: the paws ----------
@@ -1113,7 +1167,7 @@
 
     // golden glow around the paws while the brass knuckles are on
     if (immuneT > 0 && state === 'play') {
-      const fade = immuneT < 1.5 ? 0.5 + 0.5 * Math.sin(clock * 20) : 1; // flickers when about to run out
+      const fade = immuneT < 1.5 && !reduceMotion ? 0.6 + 0.4 * Math.sin(clock * 7) : 1; // gently pulses when about to run out (about 1 a second)
       ctx.save();
       ctx.globalAlpha = 0.85 * fade;
       ell(tip.x, tip.y - 4 * S, p.r * 1.35, p.r * 1.2, null, '#ffd166', 5 * S);
@@ -1211,15 +1265,85 @@
     ctx.restore();
 
     if (state === 'play' || state === 'over') drawHUD();
+    if (state === 'play') drawCountdown();
+  }
+
+  // 3-2-1-Go before each game, with a reminder of the controls.
+  function drawCountdown() {
+    const hs = Math.max(0.7, Math.min(1.25, W / 900));
+    const cy = (laneTop + laneBot) / 2;
+    if (countdown > 0) {
+      const n = Math.ceil(countdown / (COUNTDOWN_T / 3));
+      const frac = (countdown / (COUNTDOWN_T / 3)) % 1;
+      const size = (reduceMotion ? 110 : 90 + 40 * frac) * hs;
+      text(String(Math.min(3, n)), W / 2, cy, size, '#ffd166');
+      const hint = isTouch ? 'Tap left or right to swat' : '1 or ←  left paw     ·     0 or →  right paw';
+      text(hint, W / 2, cy + 90 * hs, 22 * hs, '#ffffff');
+    } else if (gameTime < 0.7) {
+      text('Go!', W / 2, cy, 110 * hs, '#8fe08a', 'center', 1 - gameTime / 0.7);
+    }
   }
 
   // ---------- Screens and menus (HTML on top of the game picture) ----------
   const $ = (id) => document.getElementById(id);
-  const screens = { loading: $('loading'), landing: $('landing'), gear: $('gear'), menu: $('menu'), paused: $('paused'), over: $('gameover') };
+  const screens = {
+    loading: $('loading'), landing: $('landing'), newgame: $('newgame'), gear: $('gear'), menu: $('menu'), help: $('help'),
+    confirm: $('confirm'), paused: $('paused'), over: $('gameover'),
+  };
+  const MODALS = [screens.newgame, screens.menu, screens.help, screens.confirm, screens.paused, screens.over];
   const show = (el, on) => el.classList.toggle('hidden', !on);
 
-  // Draw one cat's paw into a small canvas (used on the cat cards).
-  function renderPawPreview(cv, cat, ext) {
+  // Screen-reader announcements. "urgent" ones interrupt (lives lost, game over).
+  let announceTimer = null;
+  function announce(msg, urgent) {
+    const el = $(urgent ? 'announcer-urgent' : 'announcer');
+    el.textContent = '';
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => { el.textContent = msg; }, 60);
+  }
+
+  // ----- dialogs: one stack, focus moves in, background goes inert, focus returns on close -----
+  const modalStack = [];
+  function syncModals() {
+    const top = modalStack.length ? modalStack[modalStack.length - 1].el : null;
+    // The game freezes while the menu, help or "are you sure?" is open.
+    menuOpen = modalStack.some((m) => m.el === screens.menu || m.el === screens.help || m.el === screens.confirm);
+    // The gear stays usable over the paused and game-over screens, so the menu is always reachable.
+    const gearFree = !top || top === screens.paused || top === screens.over;
+    screens.gear.inert = !gearFree;
+    canvas.inert = !!top;
+    screens.landing.inert = !!top;
+    for (const m of MODALS) m.inert = !!top && m !== top;
+    screens.gear.setAttribute('aria-expanded', String(modalStack.some((m) => m.el === screens.menu)));
+  }
+  function openModal(el, focusEl) {
+    if (modalStack.some((m) => m.el === el)) return;
+    modalStack.push({ el, returnTo: document.activeElement });
+    show(el, true);
+    syncModals();
+    (focusEl || el.querySelector('button:not([disabled])')).focus();
+  }
+  function closeModal(el) {
+    const i = modalStack.findIndex((m) => m.el === el);
+    show(el, false);
+    if (i < 0) return;
+    const [m] = modalStack.splice(i, 1);
+    syncModals();
+    const back = m.returnTo;
+    if (back && back !== document.body && document.contains(back) && !back.closest('.hidden') && !back.closest('[inert]')) back.focus();
+    else if (modalStack.length) modalStack[modalStack.length - 1].el.querySelector('button:not([disabled])').focus();
+    else if (state === 'play') canvas.focus();
+  }
+  function closeAllModals() {
+    while (modalStack.length) { show(modalStack.pop().el, false); }
+    for (const m of MODALS) show(m, false);
+    syncModals();
+  }
+  const isOpen = (el) => modalStack.some((m) => m.el === el);
+  const topModal = () => (modalStack.length ? modalStack[modalStack.length - 1].el : null);
+
+  // ----- small pictures for the cat cards and the how-to-play legend -----
+  function withCanvas(cv, drawFn) {
     const r = Math.min(window.devicePixelRatio || 1, 2);
     const w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return;
@@ -1230,11 +1354,26 @@
     ctx = c;
     c.setTransform(r, 0, 0, r, 0, 0);
     c.clearRect(0, 0, w, h);
-    const pr = h / 150;
-    c.translate(w / 2, h);
-    c.scale(pr, pr);
-    drawLimb(cat, 84, 46, ext, false);
-    ctx = saved;
+    try { drawFn(c, w, h); } finally { ctx = saved; }
+  }
+
+  function renderPawPreview(cv, cat, ext) {
+    withCanvas(cv, (c, w, h) => {
+      const pr = h / 150;
+      c.translate(w / 2, h);
+      c.scale(pr, pr);
+      drawLimb(cat, 84, 46, ext, false);
+    });
+  }
+
+  function renderObjPreview(cv, type) {
+    withCanvas(cv, (c, w, h) => {
+      const def = TYPES[type];
+      const k = Math.min(w / 100, h / 64);
+      c.translate(w / 2 + (type === 'mouse' ? 6 * k : 0), h / 2);
+      c.scale(k, k);
+      DRAWERS[type]({ type, def, t: 1.1, x: 0, r: def.r, color: def.colors ? def.colors[0] : null });
+    });
   }
 
   function renderAllPreviews() {
@@ -1245,100 +1384,148 @@
 
   function buildCatPickers() {
     const grid = $('cat-grid');
-    const chips = $('menu-cats');
     CATS.forEach((cat, i) => {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'cat-card';
       card.dataset.cat = i;
       card.setAttribute('aria-label', `${cat.name}: ${cat.desc}`);
-      card.innerHTML = `<span class="cat-num">${i + 1}</span><canvas></canvas><span class="cat-name">${cat.name}</span><span class="cat-desc">${cat.desc}</span>`;
+      card.innerHTML = `<span class="cat-num" aria-hidden="true">${i + 1}</span><canvas aria-hidden="true"></canvas><span class="cat-name">${cat.name}</span><span class="cat-desc">${cat.desc}</span>`;
       grid.appendChild(card);
 
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'cat-chip';
-      chip.dataset.cat = i;
-      chip.innerHTML = `<canvas></canvas><span>${cat.name}</span>`;
-      chips.appendChild(chip);
-
-      for (const el of [card, chip]) {
+      for (const el of [card]) {
         const cv = el.querySelector('canvas');
+        // claws come out on hover and on keyboard focus alike
         el.addEventListener('mouseenter', () => renderPawPreview(cv, cat, 1));
         el.addEventListener('mouseleave', () => renderPawPreview(cv, cat, 0));
-        el.addEventListener('click', () => { wakeAudio(); setCat(i); sfx.catch(4); });
+        el.addEventListener('focus', () => renderPawPreview(cv, cat, 1));
+        el.addEventListener('blur', () => renderPawPreview(cv, cat, 0));
+        el.addEventListener('click', () => {
+          wakeAudio();
+          setCat(i);
+          sfx.catch(4);
+          announce(`${cat.name} selected.`);
+        });
       }
     });
 
     document.querySelectorAll('[data-diff]').forEach((el) => {
       el.addEventListener('click', () => {
         wakeAudio();
-        setDiff(el.dataset.diff, !!el.closest('#menu'));
+        requestDiff(el.dataset.diff);
         sfx.catch(2);
       });
     });
   }
 
+  function buildLegend() {
+    const groups = {
+      'legend-catch': [['mouse', 'Mouse', '10 points'], ['yarn', 'Yarn ball', '5 points'], ['butterfly', 'Butterfly', '15 points'], ['fly', 'Fly', '25 points, fast!']],
+      'legend-avoid': [['bee', 'Bee', 'Costs a life (Medium, Hard)']],
+      'legend-help': [['knuckles', 'Brass knuckles', '5 seconds bee-proof'], ['snack', 'Snack', '+1 life']],
+    };
+    for (const id in groups) {
+      for (const [type, name, note] of groups[id]) {
+        const item = document.createElement('div');
+        item.className = 'legend-item' + (type === 'bee' ? ' bad' : TYPES[type].pickup ? ' good' : '');
+        item.innerHTML = `<canvas aria-hidden="true"></canvas><span>${name}<small>${note}</small></span>`;
+        item.dataset.type = type;
+        $(id).appendChild(item);
+      }
+    }
+  }
+  function renderLegend() {
+    document.querySelectorAll('.legend-item').forEach((el) => renderObjPreview(el.querySelector('canvas'), el.dataset.type));
+  }
+
   function setCat(i) {
     catIndex = i;
-    localStorage.setItem('keecatch-cat', String(i));
     refreshUI();
   }
 
-  // From the in-game menu, a new difficulty starts a new game (the rules are different).
-  function setDiff(key, fromMenu) {
-    const changed = key !== diff;
+  function applyDiff(key) {
     diff = key;
     localStorage.setItem('keecatch-diff', diff);
     best = loadBest(diff);
-    if (changed && fromMenu && (state === 'play' || state === 'over')) { play(); return; }
     refreshUI();
+  }
+
+  function requestDiff(key) {
+    if (key === diff) { refreshUI(); return; }
+    applyDiff(key);
+    announce(`${DIFFS[key].name} selected. ${DIFFS[key].lines.join(' ')}`);
+  }
+
+  let confirmAction = null;
+  function askConfirm(title, message, okLabel, action) {
+    $('confirm-title').textContent = title;
+    $('confirm-text').textContent = message;
+    $('confirm-ok').textContent = okLabel;
+    confirmAction = action;
+    openModal(screens.confirm, $('confirm-cancel')); // the safe choice has focus
+  }
+
+  function setReduceMotion(on) {
+    reduceMotion = on;
+    localStorage.setItem('keecatch-motion', on ? 'reduce' : 'full');
+    document.body.classList.toggle('reduce-motion', on);
+    if (on) shake = 0;
   }
 
   function refreshUI() {
     document.querySelectorAll('[data-cat]').forEach((el) => {
       const on = +el.dataset.cat === catIndex;
       el.classList.toggle('selected', on);
-      el.setAttribute('aria-pressed', on);
+      el.setAttribute('aria-pressed', String(on));
     });
     document.querySelectorAll('[data-diff]').forEach((el) => {
       const on = el.dataset.diff === diff;
       el.classList.toggle('selected', on);
-      el.setAttribute('aria-pressed', on);
+      el.setAttribute('aria-pressed', String(on));
     });
     $('diff-desc').textContent = DIFFS[diff].lines.join(' ');
     $('landing-best').textContent = best > 0 ? `Your best on ${DIFFS[diff].name}: ${best}` : '';
     $('play-cat').textContent = CATS[catIndex].name;
     $('btn-music').setAttribute('aria-checked', String(musicOn));
     $('btn-sfx').setAttribute('aria-checked', String(sfxOn));
-    $('btn-pause').innerHTML = paused ? '▶&nbsp; Resume' : '⏸&nbsp; Paws game';
-    show($('btn-pause'), state === 'play');
-    show($('btn-home'), state === 'play' || state === 'over');
-    $('menu-diff-note').textContent = state === 'play' ? 'Picking a new difficulty starts a new game.' : '';
+    $('btn-motion').setAttribute('aria-checked', String(reduceMotion));
+    // In a game the menu is just music, sound effects and Exit game. The rest lives on the home page.
+    const inGame = state === 'play' || state === 'over';
+    show($('btn-home'), inGame);
+    show($('menu-home-only'), !inGame);
   }
 
   // ----- moving between screens -----
-  function goLanding() {
+  function goLanding(openPicker) {
     state = 'landing';
     paused = false;
     objs = [];
     floaters = [];
     spawnT = 0.3;
-    closeMenu();
-    show(screens.over, false);
-    show(screens.paused, false);
+    closeAllModals();
+    show(canvas, false); // the home page is its own page; the game area only shows during a game
     show(screens.landing, true);
-    show(screens.gear, true);
+    show(screens.gear, false); // the title screen has its own Settings button
+    screens.landing.scrollTop = 0;
+    refreshUI();
+    if (openPicker === true) openNewGame();
+    else $('btn-start').focus();
+  }
+
+  function openNewGame() {
+    catIndex = 0; // always start on Paxton
+    openModal(screens.newgame, $('btn-play'));
+    screens.newgame.scrollTop = 0;
     refreshUI();
     requestAnimationFrame(renderAllPreviews);
   }
 
   function play() {
     wakeAudio();
-    closeMenu();
+    closeAllModals();
     show(screens.landing, false);
-    show(screens.over, false);
-    show(screens.paused, false);
+    show(screens.gear, true);
+    show(canvas, true);
     startGame();
     refreshUI();
     canvas.focus();
@@ -1346,52 +1533,81 @@
 
   function openMenu() {
     if (state === 'loading') return;
-    menuOpen = true;
-    show(screens.menu, true);
-    screens.gear.setAttribute('aria-expanded', 'true');
+    openModal(screens.menu, $('menu-close'));
     refreshUI();
     requestAnimationFrame(renderAllPreviews);
-    $('menu-close').focus();
   }
+  function closeMenu() { closeModal(screens.menu); }
 
-  function closeMenu() {
-    menuOpen = false;
-    show(screens.menu, false);
-    screens.gear.setAttribute('aria-expanded', 'false');
+  function openHelp() {
+    openModal(screens.help, $('help-close'));
+    requestAnimationFrame(renderLegend);
   }
 
   function setPaused(on) {
-    if (state !== 'play') return;
+    if (state !== 'play' || paused === on) return;
     paused = on;
-    show(screens.paused, on);
+    if (on) { openModal(screens.paused, $('btn-resume')); announce('Game paused.'); }
+    else { closeModal(screens.paused); announce('Game resumed.'); }
     refreshUI();
-    if (on) $('btn-resume').focus();
   }
 
   function showGameOver() {
     const timesUp = DIFFS[diff].timer && lives > 0;
+    const free = !DIFFS[diff].escapeHurts;
     $('over-title').textContent = timesUp ? "Time's up!" : 'Game over';
     $('over-score').textContent = score;
     $('over-best').textContent = newBest ? `New best on ${DIFFS[diff].name}!` : `Best on ${DIFFS[diff].name}: ${best}`;
     $('over-best').classList.toggle('new-best', newBest);
-    $('over-streak').textContent = `Longest streak: ${bestCombo}`;
-    show(screens.over, true);
+    const items = [
+      `Caught <strong>${stats.caught}</strong>`,
+      `Got away <strong>${stats.escaped}</strong>${free ? ' (free)' : ''}`,
+    ];
+    if (DIFFS[diff].bees) items.push(`Bee stings <strong>${stats.stings}</strong>`);
+    items.push(`Best streak <strong>${bestCombo}</strong>`);
+    $('over-stats').innerHTML = items.map((t) => `<li>${t}</li>`).join('');
+    // "Play again" waits a moment so a last swat doesn't skip this screen by accident
+    const again = $('btn-again');
+    again.disabled = true;
+    closeModal(screens.paused);
+    openModal(screens.over, $('btn-change'));
     refreshUI();
-    setTimeout(() => { if (state === 'over') $('btn-again').focus(); }, 900);
+    setTimeout(() => {
+      again.disabled = false;
+      if (state === 'over' && topModal() === screens.over) again.focus();
+    }, 800);
   }
 
   // ----- buttons -----
-  screens.gear.addEventListener('click', () => { wakeAudio(); menuOpen ? closeMenu() : openMenu(); });
+  screens.gear.addEventListener('click', () => { wakeAudio(); isOpen(screens.menu) ? closeMenu() : openMenu(); });
   $('menu-close').addEventListener('click', closeMenu);
-  screens.menu.addEventListener('click', (e) => { if (e.target === screens.menu) closeMenu(); });
-  $('btn-pause').addEventListener('click', () => { const p = !paused; closeMenu(); setPaused(p); });
+  for (const m of [screens.menu, screens.help, screens.newgame]) {
+    m.addEventListener('click', (e) => { if (e.target === m) closeModal(m); }); // click outside the card closes it
+  }
   $('btn-resume').addEventListener('click', () => setPaused(false));
   $('btn-music').addEventListener('click', () => { wakeAudio(); setMusic(!musicOn); refreshUI(); });
   $('btn-sfx').addEventListener('click', () => { wakeAudio(); setSfx(!sfxOn); refreshUI(); sfx.catch(3); });
-  $('btn-home').addEventListener('click', goLanding);
+  $('btn-motion').addEventListener('click', () => { setReduceMotion(!reduceMotion); refreshUI(); });
+  $('btn-home').addEventListener('click', () => {
+    if (state === 'play') askConfirm('Exit this game?', "You'll go back to the home page. Your score so far won't be saved.", 'Exit game', goLanding);
+    else goLanding();
+  });
+  $('confirm-cancel').addEventListener('click', () => closeModal(screens.confirm));
+  $('confirm-ok').addEventListener('click', () => {
+    const action = confirmAction;
+    confirmAction = null;
+    closeModal(screens.confirm);
+    if (action) action();
+  });
+  document.querySelectorAll('[data-open-help]').forEach((b) => b.addEventListener('click', openHelp));
+  $('help-close').addEventListener('click', () => closeModal(screens.help));
+  $('help-done').addEventListener('click', () => closeModal(screens.help));
   $('btn-play').addEventListener('click', play);
-  $('btn-again').addEventListener('click', () => { if (overT > 0.8) play(); });
-  $('btn-change').addEventListener('click', goLanding);
+  $('btn-again').addEventListener('click', play);
+  $('btn-change').addEventListener('click', () => goLanding(true));
+  $('btn-start').addEventListener('click', () => { wakeAudio(); sfx.catch(3); openNewGame(); });
+  $('btn-settings').addEventListener('click', () => { wakeAudio(); openMenu(); });
+  $('newgame-close').addEventListener('click', () => closeModal(screens.newgame));
   screens.landing.addEventListener('pointerdown', wakeAudio);
 
   // ----- keyboard -----
@@ -1403,31 +1619,36 @@
   const onButton = () => document.activeElement && document.activeElement.tagName === 'BUTTON';
 
   window.addEventListener('keydown', (e) => {
-    if (e.repeat || state === 'loading') return;
+    if (state === 'loading') return;
+    if (e.repeat) return;
     wakeAudio();
+
+    // Esc closes the top dialog, or opens the menu
     if (e.key === 'Escape') {
-      menuOpen ? closeMenu() : openMenu();
       e.preventDefault();
+      const top = topModal();
+      if (top === screens.confirm || top === screens.help || top === screens.menu || top === screens.newgame) closeModal(top);
+      else if (state !== 'landing') openMenu();
       return;
     }
     if (menuOpen) return;
     const n = digitOf(e);
 
     if (state === 'landing') {
-      if (n >= 1 && n <= CATS.length) { setCat(n - 1); sfx.catch(4); }
-      else if (/^[emh]$/i.test(e.key)) { setDiff({ e: 'easy', m: 'medium', h: 'hard' }[e.key.toLowerCase()], false); sfx.catch(2); }
-      else if ((e.key === 'Enter' || e.key === ' ') && !onButton()) { e.preventDefault(); play(); }
+      if ((e.key === 'Enter' || e.key === ' ') && !onButton()) {
+        e.preventDefault();
+        if (isOpen(screens.newgame)) play(); else openNewGame();
+      }
       return;
     }
     if (state === 'over') {
-      if ((n === 1 || n === 0 || (e.key === 'Enter' && !onButton())) && overT > 0.8) { e.preventDefault(); play(); }
+      if ((n === 1 || n === 0 || (e.key === 'Enter' && !onButton())) && !$('btn-again').disabled) { e.preventDefault(); play(); }
       return;
     }
     if (state === 'play') {
-      if (e.key === 'p' || e.key === 'P') { setPaused(!paused); return; }
       if (paused) return;
-      if (n === 1) { swat(paws[0]); e.preventDefault(); }
-      else if (n === 0) { swat(paws[1]); e.preventDefault(); }
+      if (n === 1 || e.key === 'ArrowLeft') { swat(paws[0]); e.preventDefault(); }
+      else if (n === 0 || e.key === 'ArrowRight') { swat(paws[1]); e.preventDefault(); }
     }
   });
 
@@ -1438,32 +1659,50 @@
     if (state === 'play' && !paused && !menuOpen) swat(paws[e.clientX < W / 2 ? 0 : 1]);
   });
 
+  // Pause automatically when the player switches away.
   window.addEventListener('blur', () => { if (state === 'play' && !menuOpen) setPaused(true); });
-  window.addEventListener('resize', () => { resize(); renderAllPreviews(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !menuOpen) setPaused(true); });
+  window.addEventListener('resize', () => { resize(); renderAllPreviews(); if (isOpen(screens.help)) renderLegend(); });
 
-  // ----- loading screen -----
+  // ----- loading screen (short, and any click or key skips it) -----
   function runLoading() {
     const fill = $('load-fill');
     const ball = $('load-ball');
     const tip = $('load-tip');
     const pct = $('load-pct');
-    const tips = ['Waking up the kitties…', 'Fluffing the rug…', 'Untangling the yarn…', 'Hiding the mice…', 'Sharpening claws…', 'Ready, set, pounce!'];
-    const DURATION = 2600;
+    const bar = $('load-bar');
+    const tips = ['Waking up the kitties…', 'Untangling the yarn…', 'Sharpening claws…', 'Ready, set, pounce!'];
+    const DURATION = 1400;
     const t0 = performance.now();
+    document.body.classList.toggle('reduce-motion', reduceMotion);
     buildCatPickers();
+    buildLegend();
     let lastTip = -1;
+    let done = false;
+    function finish() {
+      if (done) return;
+      done = true;
+      window.removeEventListener('keydown', skip, true);
+      screens.loading.removeEventListener('pointerdown', skip);
+      screens.loading.classList.add('fade-out');
+      goLanding();
+      setTimeout(() => show(screens.loading, false), 600);
+    }
+    function skip(e) { e.stopPropagation(); wakeAudio(); finish(); }
+    window.addEventListener('keydown', skip, true);
+    screens.loading.addEventListener('pointerdown', skip);
     function step(now) {
+      if (done) return;
       const p = Math.min(1, (now - t0) / DURATION);
       const shown = 1 - Math.pow(1 - p, 2.2); // quick start, gentle finish
       fill.style.width = (shown * 100).toFixed(1) + '%';
       ball.style.left = (shown * 100).toFixed(1) + '%';
       pct.textContent = Math.round(shown * 100) + '%';
+      bar.setAttribute('aria-valuenow', String(Math.round(shown * 100)));
       const ti = Math.min(tips.length - 1, Math.floor(p * tips.length));
       if (ti !== lastTip) { tip.textContent = tips[ti]; lastTip = ti; }
-      if (p < 1) { requestAnimationFrame(step); return; }
-      screens.loading.classList.add('fade-out');
-      goLanding();
-      setTimeout(() => show(screens.loading, false), 600);
+      if (p < 1) requestAnimationFrame(step);
+      else finish();
     }
     requestAnimationFrame(step);
   }
@@ -1476,7 +1715,7 @@
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     update(dt);
-    draw();
+    if (state === 'play' || state === 'over') draw(); // nothing to draw behind the loading screen or home page
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

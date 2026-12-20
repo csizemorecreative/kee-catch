@@ -4,10 +4,10 @@ Vibe coded kitty app. A casual browser game: you're a cat looking down at your o
 
 ## How to play
 
-- On the start page, pick your cat (**Paxton**, **Nora**, **Ruby**, **Cosmo**, **Frankie** or **Viktor**; each has its own paws) and a difficulty, then hit **Let's play**. Keyboard: 1–6 picks a cat, E / M / H picks Easy, Medium or Hard, Enter starts.
-- **1** swats with your left paw, **0** with your right. On a phone or tablet, tap the left or right side of the screen.
+- The title screen has **Start new game**, **How to play** and **Settings**. Start new game opens a popup where you pick your cat (**Paxton**, **Nora**, **Ruby**, **Cosmo**, **Frankie** or **Viktor**; each has its own paws) and a difficulty, then hit **Let's play**. Close the popup with ✕, Esc, or a click outside it.
+- **1** or **←** swats with your left paw, **0** or **→** with your right. On a phone or tablet, tap the left or right side of the screen.
 - Catch mice, yarn balls, butterflies and flies for points. Catching several in a row multiplies your points.
-- The **gear** in the top right (or **Esc**) opens the menu at any time: switch cats, change difficulty, pause, turn the music or sound effects on and off, or go back to the start page. **P** also pauses.
+- During a game, the **gear** in the top right (or **Esc**) opens a short menu: music, sound effects and **Exit game**, which goes back to the title screen. The game stands still while the menu is open, and pauses by itself if you switch to another tab or window.
 
 ## Difficulty
 
@@ -18,6 +18,10 @@ Vibe coded kitty app. A casual browser game: you're a cat looking down at your o
 | **Hard** | swatting one costs a life | costs a life | none |
 
 You have 9 lives on Medium and Hard. Each difficulty keeps its own best score.
+
+## Accessibility
+
+See [AUDIT.md](AUDIT.md) for the usability and WCAG 2.1 accessibility review and what was changed.
 
 ## Running it
 
