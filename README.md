@@ -4,7 +4,7 @@ Vibe coded kitty app. A casual browser game: you're a cat looking down at your o
 
 ## How to play
 
-- The title screen has **Start new game**, **How to play** and **Settings**. Start new game opens a popup where you pick your cat (**Paxton**, **Nora**, **Ruby**, **Cosmo**, **Frankie** or **Viktor**; each has its own paws) and a difficulty, then hit **Let's play**. Close the popup with ✕, Esc, or a click outside it.
+- The title screen has **Start new game**, **How to play** and **Settings**. Start new game opens a popup where you pick your cat (**Paxton**, **Nora**, **Ruby**, **Cosmo**, **Frankie** or **Victor**; each has its own paws) and a difficulty, then hit **Let's play**. Close the popup with ✕, Esc, or a click outside it.
 - **1** or **←** swats with your left paw, **0** or **→** with your right. On a phone or tablet, tap the left or right side of the screen.
 - Catch mice, yarn balls, butterflies and flies for points. Catching several in a row multiplies your points.
 - During a game, the **gear** in the top right (or **Esc**) opens a short menu: music, sound effects and **Exit game**, which goes back to the title screen. The game stands still while the menu is open, and pauses by itself if you switch to another tab or window.
