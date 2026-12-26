@@ -26,7 +26,7 @@
       arm: '#878a91', swirl: '#4b4e55', paw: '#a7aab0', outline: '#2a2b30', swirlStep: 44 },
     { name: 'Frankie', desc: 'Light gray swirl', pattern: 'swirl',
       arm: '#c4c8ce', swirl: '#878c95', paw: '#d9dce1', outline: '#454850', swirlStep: 48 },
-    { name: 'Viktor',  desc: 'Light gray swirly', pattern: 'swirl', mittens: true,
+    { name: 'Victor',  desc: 'Light gray swirly', pattern: 'swirl', mittens: true,
       arm: '#bfbab4', swirl: '#77716b', paw: '#f2efea', outline: '#45403b', swirlStep: 34 },
   ];
   let catIndex = 0; // Paxton. The New game screen always starts on Paxton.
