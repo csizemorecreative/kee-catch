@@ -26,3 +26,7 @@ See [AUDIT.md](AUDIT.md) for the usability and WCAG 2.1 accessibility review and
 ## Running it
 
 Open `index.html` in a web browser. There's nothing to install.
+
+## Playing it as an app
+
+On a phone, open the game's web address and tap **Get the app** on the title screen. It goes on your home screen, opens full screen with no browser bars, and works offline after the first visit. The pieces are `manifest.webmanifest` (name, icons, full screen), `sw.js` (offline copy) and `icons/`. If you add a file the game needs, add it to the list in `sw.js` too.

@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "Kee-Catch",
+  "short_name": "Kee-Catch",
+  "description": "A casual cat game. Swat mice, yarn, butterflies and flies with your paws.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "background_color": "#3a2312",
+  "theme_color": "#3a2312",
+  "categories": ["games"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

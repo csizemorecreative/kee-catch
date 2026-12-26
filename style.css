@@ -12,6 +12,11 @@
   --easy: #6fd46a;
   --medium: #ffc44d;
   --hard: #ff7a6a;
+  /* space taken by the notch, status bar and home bar when the game fills the whole screen */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
 }
 
 * { box-sizing: border-box; }
@@ -20,6 +25,8 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;    /* no pull-to-refresh in the middle of a game */
+  touch-action: manipulation;   /* no double-tap zoom */
   background: #2b1d14;
   font-family: var(--font);
   color: var(--cream);
@@ -169,7 +176,7 @@ kbd {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 24px 14px 40px;
+  padding: calc(24px + var(--safe-t)) calc(14px + var(--safe-r)) calc(40px + var(--safe-b)) calc(14px + var(--safe-l));
   /* its own page: a solid, warm background with a faint paw-print pattern (no game showing through) */
   background-color: #6b3f1f;
   background-image:
@@ -382,7 +389,7 @@ kbd {
 /* ---------- Gear button ---------- */
 .gear {
   position: fixed;
-  top: 12px; right: 12px;
+  top: calc(12px + var(--safe-t)); right: calc(12px + var(--safe-r));
   z-index: 40;
   width: 50px; height: 50px;
   padding: 9px;
@@ -402,7 +409,7 @@ kbd {
   z-index: 30;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: calc(16px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
   overflow-y: auto;
   background: rgba(20, 12, 6, 0.55);
   animation: fadeIn 0.2s ease both;
@@ -556,6 +563,7 @@ kbd {
 .help-card .play-btn { display: block; width: 100%; }
 .help-list { margin: 0; padding-left: 20px; line-height: 1.5; color: var(--cream-2); }
 .help-list strong { color: #fff; }
+.install-intro { margin: 0 0 12px; line-height: 1.5; color: var(--cream-2); }
 .legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .legend-item {
   display: flex;
