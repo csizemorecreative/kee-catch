@@ -279,7 +279,21 @@
   // ---------- Layout ----------
   const bg = document.createElement('canvas');
 
+  // Space covered by the notch or status bar when the game fills the whole screen (0 in a normal browser).
+  const safe = { t: 0, r: 0, l: 0 };
+  function readSafeArea() {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;padding:var(--safe-t) var(--safe-r) 0 var(--safe-l)';
+    document.body.appendChild(probe);
+    const cs = getComputedStyle(probe);
+    safe.t = parseFloat(cs.paddingTop) || 0;
+    safe.r = parseFloat(cs.paddingRight) || 0;
+    safe.l = parseFloat(cs.paddingLeft) || 0;
+    probe.remove();
+  }
+
   function resize() {
+    readSafeArea();
     DPR = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth;
     H = window.innerHeight;
@@ -1214,6 +1228,9 @@
   }
 
   function drawHUD() {
+    ctx.save();
+    ctx.translate(0, safe.t); // below the notch
+    const right = W - 76 - safe.r; // leaves room for the gear
     const hs = Math.max(0.7, Math.min(1.25, W / 900));
     text(String(score), W / 2, 40 * hs, 44 * hs, '#ffffff');
     if (combo >= 2) {
@@ -1225,27 +1242,27 @@
       // Easy: a countdown instead of lives
       const secs = Math.ceil(timeLeft);
       const clockStr = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-      text(clockStr, 18 * hs, 34 * hs, 30 * hs, secs <= 10 ? '#ff8a7a' : '#ffffff', 'left');
-      text('time left', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
+      text(clockStr, safe.l + 18 * hs, 34 * hs, 30 * hs, secs <= 10 ? '#ff8a7a' : '#ffffff', 'left');
+      text('time left', safe.l + 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
     } else {
       const ps = 1.25 * hs;
       if (W >= 640) {
         // nine lives, shown as paw prints
         for (let i = 0; i < MAX_LIVES; i++) {
-          const x = 26 * hs + i * 24 * ps;
+          const x = safe.l + 26 * hs + i * 24 * ps;
           pawPrint(x + 1.5, 32 * hs + 2, ps, 'rgba(0,0,0,0.35)');
           pawPrint(x, 32 * hs, ps, i < lives ? '#ffd9e1' : 'rgba(255,255,255,0.18)');
         }
       } else {
         // narrow screens: one paw print and a number, so it never runs into the score
-        pawPrint(30 * hs + 1.5, 32 * hs + 2, ps * 1.3, 'rgba(0,0,0,0.35)');
-        pawPrint(30 * hs, 32 * hs, ps * 1.3, '#ffd9e1');
-        text(`×${lives}`, 46 * hs, 34 * hs, 26 * hs, '#ffffff', 'left');
+        pawPrint(safe.l + 30 * hs + 1.5, 32 * hs + 2, ps * 1.3, 'rgba(0,0,0,0.35)');
+        pawPrint(safe.l + 30 * hs, 32 * hs, ps * 1.3, '#ffd9e1');
+        text(`×${lives}`, safe.l + 46 * hs, 34 * hs, 26 * hs, '#ffffff', 'left');
       }
-      text('lives', 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
+      text('lives', safe.l + 18 * hs, 62 * hs, 14 * hs, '#ffe9c7', 'left');
     }
-    text(`best ${best}`, W - 76, 32 * hs, 18 * hs, '#ffe9c7', 'right');
-    text(`${CATS[catIndex].name} · ${d.name}`, W - 76, 58 * hs, 15 * hs, d.color, 'right');
+    text(`best ${best}`, right, 32 * hs, 18 * hs, '#ffe9c7', 'right');
+    text(`${CATS[catIndex].name} · ${d.name}`, right, 58 * hs, 15 * hs, d.color, 'right');
 
     // brass knuckles countdown
     if (immuneT > 0 && state === 'play') {
@@ -1258,6 +1275,7 @@
       ctx.fillStyle = '#ffd166';
       ctx.fill();
     }
+    ctx.restore();
   }
 
   function draw() {
@@ -1306,10 +1324,10 @@
   // ---------- Screens and menus (HTML on top of the game picture) ----------
   const $ = (id) => document.getElementById(id);
   const screens = {
-    loading: $('loading'), landing: $('landing'), newgame: $('newgame'), gear: $('gear'), menu: $('menu'), help: $('help'),
+    loading: $('loading'), landing: $('landing'), newgame: $('newgame'), gear: $('gear'), menu: $('menu'), help: $('help'), install: $('install'),
     confirm: $('confirm'), paused: $('paused'), over: $('gameover'),
   };
-  const MODALS = [screens.newgame, screens.menu, screens.help, screens.confirm, screens.paused, screens.over];
+  const MODALS = [screens.newgame, screens.menu, screens.help, screens.install, screens.confirm, screens.paused, screens.over];
   const show = (el, on) => el.classList.toggle('hidden', !on);
 
   // Screen-reader announcements. "urgent" ones interrupt (lives lost, game over).
@@ -1545,6 +1563,7 @@
     show(screens.landing, false);
     show(screens.gear, true);
     show(canvas, true);
+    if (W !== window.innerWidth || H !== window.innerHeight) resize(); // phones can settle their size late
     startGame();
     refreshUI();
     canvas.focus();
@@ -1600,7 +1619,7 @@
   // ----- buttons -----
   screens.gear.addEventListener('click', () => { wakeAudio(); isOpen(screens.menu) ? closeMenu() : openMenu(); });
   $('menu-close').addEventListener('click', closeMenu);
-  for (const m of [screens.menu, screens.help, screens.newgame]) {
+  for (const m of [screens.menu, screens.help, screens.install, screens.newgame]) {
     m.addEventListener('click', (e) => { if (e.target === m) closeModal(m); }); // click outside the card closes it
   }
   $('btn-resume').addEventListener('click', () => setPaused(false));
@@ -1629,6 +1648,32 @@
   $('newgame-close').addEventListener('click', () => closeModal(screens.newgame));
   screens.landing.addEventListener('pointerdown', wakeAudio);
 
+  // ----- installing as an app -----
+  const ua = navigator.userAgent;
+  const isApple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1); // iPads say they are Macs
+  const installed = navigator.standalone === true || window.matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  let installPrompt = null; // Android and desktop Chrome hand us a one-tap install; iPhones need the steps
+  const offerInstall = (on) => show($('btn-install'), on && !installed);
+  offerInstall(isTouch);
+  show($('install-ios'), isApple);
+  show($('install-other'), !isApple);
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installPrompt = e;
+    offerInstall(true);
+  });
+  window.addEventListener('appinstalled', () => { installPrompt = null; offerInstall(false); });
+  $('btn-install').addEventListener('click', () => {
+    if (!installPrompt) { openModal(screens.install, $('install-close')); return; }
+    installPrompt.prompt();
+    installPrompt = null; // each one works only once
+  });
+  $('install-close').addEventListener('click', () => closeModal(screens.install));
+  $('install-done').addEventListener('click', () => closeModal(screens.install));
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {}); // the game still works without it
+  }
+
   // ----- keyboard -----
   function digitOf(e) {
     const m = /^(Digit|Numpad)(\d)$/.exec(e.code || '');
@@ -1646,11 +1691,11 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       const top = topModal();
-      if (top === screens.confirm || top === screens.help || top === screens.menu || top === screens.newgame) closeModal(top);
+      if (top === screens.confirm || top === screens.help || top === screens.install || top === screens.menu || top === screens.newgame) closeModal(top);
       else if (state !== 'landing') openMenu();
       return;
     }
-    if (menuOpen) return;
+    if (menuOpen || isOpen(screens.install)) return;
     const n = digitOf(e);
 
     if (state === 'landing') {
